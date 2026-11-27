@@ -17,7 +17,8 @@
         importPayload: null,
         importPreview: null,
         empFilters: { search: '', department: '', service_unit: '', track: '', state: '', duration: '', contract_status: '' },
-        showFullCnp: false
+        showFullCnp: false,
+        campNameManual: false
     };
 
     const SUB_MAP = {
@@ -44,6 +45,23 @@
     function stateLabel(st) { return I18N.dict[app.lang].stateLabels[st] || st; }
     function contractLabel(st) { return I18N.dict[app.lang].contractLabels[st] || st; }
     function trackName(tr) { return app.lang === 'ro' ? (tr.label_ro || tr.label_en) : (tr.label_en || tr.slug); }
+
+    function formatSuspensionInfo(raw, lang) {
+        const s = String(raw || '').trim();
+        if (!s) return '';
+        const ro = lang === 'ro';
+        const colonIdx = s.indexOf(':');
+        const head = colonIdx >= 0 ? s.slice(0, colonIdx).trim() : s;
+        const tail = colonIdx >= 0 ? s.slice(colonIdx + 1).trim() : '';
+        const suffix = tail ? `: ${tail}` : '';
+        const hl = head.toLowerCase();
+        if (hl.includes('ccc')) return `${ro ? 'Concediu creștere copil (CCC)' : 'Parental Leave (CCC)'}${suffix}`;
+        if (hl === 'cm' || hl.includes('medical')) return `${ro ? 'Concediu medical (CM)' : 'Medical Leave (CM)'}${suffix}`;
+        if (hl.includes('cfp')) return `${ro ? 'Concediu fără plată (CFP)' : 'Unpaid Leave (CFP)'}${suffix}`;
+        if (hl.includes('încetare') || hl.includes('incetare')) return `${ro ? 'Încetare CIM' : 'Contract Ended'}${suffix}`;
+        if (hl.includes('suspend')) return `${ro ? 'Suspendare CIM' : 'Suspended'}${suffix}`;
+        return s;
+    }
 
     function esc(s) {
         return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -151,6 +169,8 @@
         $('kpiDue60Meta').textContent = app.lang === 'ro'
             ? `+${s.due_60_checks} expiră în 31–60 zile`
             : `+${s.due_60_checks} due in 31–60 days`;
+        $('kpiDue60Meta').style.color = 'var(--primary)';
+        $('kpiDue60Meta').style.fontWeight = '600';
         $('kpiValid').textContent = s.valid_checks;
         $('kpiCampaignsMeta').textContent = app.lang === 'ro'
             ? `${s.active_campaigns} cicluri active`
@@ -188,7 +208,7 @@
                 <div class="track-legend">
                     <span><strong style="color:var(--danger)">${c.overdue || 0}</strong> ${stateLabel('overdue')}</span>
                     <span><strong style="color:var(--warn)">${c.due_30 || 0}</strong> ${stateLabel('due_30')}</span>
-                    <span><strong>${c.due_60 || 0}</strong> ${stateLabel('due_60')}</span>
+                    <span style="color:var(--primary)"><strong>${c.due_60 || 0}</strong> ${stateLabel('due_60')}</span>
                     <span><strong style="color:var(--success)">${c.valid || 0}</strong> ${stateLabel('valid')}</span>
                 </div>`;
             host.appendChild(card);
@@ -231,7 +251,7 @@
                 <td>${r.headcount}</td>
                 <td><span class="badge ${r.overdue ? 'badge-overdue' : 'badge-pending'}">${r.overdue}</span></td>
                 <td><span class="badge ${r.due_30 ? 'badge-due_30' : 'badge-pending'}">${r.due_30}</span></td>
-                <td>${r.due_60}</td>
+                <td><span class="badge ${r.due_60 ? 'badge-due_60' : 'badge-pending'}">${r.due_60}</span></td>
                 <td>${r.short_cycle}</td>
                 <td><span class="badge badge-valid">${r.valid}</span></td>`;
             tr.addEventListener('click', () => {
@@ -347,7 +367,7 @@
                 ${trackCells}
                 <td>
                     <span class="badge ${cBadge}">${esc(contractLabel(emp.contract_status))}</span>
-                    ${emp.suspension_info ? `<div class="small muted">${esc(emp.suspension_info)}</div>` : ''}
+                    ${emp.suspension_info ? `<div class="small muted">${esc(formatSuspensionInfo(emp.suspension_info, app.lang))}</div>` : ''}
                 </td>
                 <td><button type="button" class="btn btn-outline btn-xs edit-emp-btn">${ro ? 'Editează' : 'Edit'}</button></td>`;
             tr.querySelector('.edit-emp-btn').addEventListener('click', () => openEmpDrawer(emp));
@@ -638,8 +658,15 @@
             tr.innerHTML = `
                 <td class="strong">${esc(c.service_unit)}</td>
                 <td><input type="text" class="input input-sm ct-name" value="${esc(c.manager_name || '')}"></td>
-                <td><input type="email" class="input input-sm ct-email" value="${esc(c.manager_email || '')}"></td>`;
+                <td><input type="email" class="input input-sm ct-email" value="${esc(c.manager_email || '')}"></td>
+                <td><button type="button" class="btn btn-danger-outline btn-xs del-ct-btn" title="${app.lang === 'ro' ? 'Șterge serviciul' : 'Remove unit'}">✕</button></td>`;
             tr.dataset.unit = c.service_unit;
+            tr.querySelector('.del-ct-btn').addEventListener('click', async () => {
+                if (app.backendOnline) await apiJson(`/api/contacts/${encodeURIComponent(c.service_unit)}`, { method: 'DELETE' });
+                else DEMO.deleteContact(c.service_unit);
+                showToast(app.lang === 'ro' ? `Serviciul "${c.service_unit}" a fost șters.` : `Removed "${c.service_unit}".`);
+                await refreshWorkspace();
+            });
             tbody.appendChild(tr);
         });
     }
@@ -698,15 +725,52 @@
     function renderAuditLog(entries) {
         const host = $('auditLogList');
         host.innerHTML = '';
-        (entries || []).forEach(e => {
+        const list = entries || [];
+        $('undoLastBtn').disabled = !list.some(e => e.can_undo);
+        list.forEach(e => {
             const dt = new Date(e.ts * 1000).toLocaleString();
             const row = document.createElement('div');
             row.className = 'audit-row';
+            const undoBtn = e.can_undo
+                ? `<button type="button" class="btn btn-outline btn-xs undo-entry-btn">${app.lang === 'ro' ? '↶ Anulează' : '↶ Undo'}</button>`
+                : '';
             row.innerHTML = `
-                <div class="toolbar-row"><span class="badge badge-due_60">${esc(e.action)}</span><span class="small muted">${esc(dt)}</span></div>
+                <div class="toolbar-row">
+                    <div class="btn-group">
+                        <span class="badge badge-due_60">${esc(e.action)}</span>
+                        <span class="small muted">${esc(dt)}</span>
+                    </div>
+                    ${undoBtn}
+                </div>
                 <div style="margin-top:4px;">${esc(e.summary)}</div>`;
+            const btn = row.querySelector('.undo-entry-btn');
+            if (btn) {
+                btn.addEventListener('click', () => handleUndo(e.id));
+            }
             host.appendChild(row);
         });
+    }
+
+    async function handleUndo(auditId = null) {
+        try {
+            const res = app.backendOnline
+                ? await apiJson(auditId ? `/api/audit/${auditId}/undo` : '/api/audit/undo', { method: 'POST', body: '{}' })
+                : { undone: DEMO.undo(auditId) };
+            const msg = res.undone?.undone_summary || '';
+            showToast(app.lang === 'ro' ? `Acțiune anulată (${msg}).` : `Reverted (${msg}).`);
+            await refreshWorkspace();
+        } catch (err) {
+            showToast(err.message, 'err');
+        }
+    }
+
+    function syncCampaignDefaultName() {
+        if (app.campNameManual) return;
+        const trkSel = $('campTrackSelect');
+        const trkName = trkSel.options[trkSel.selectedIndex]?.text || 'Compliance';
+        const f = ($('campFromInput').value || '').slice(0, 7);
+        const t = ($('campToInput').value || '').slice(0, 7);
+        $('campNameInput').value = `${trkName} (${f} -> ${t})`;
     }
 
     async function updateCampaignMatchPreview() {
@@ -726,6 +790,7 @@
     }
 
     function openCampaignModal(days = 62) {
+        app.campNameManual = false;
         const now = new Date();
         const end = new Date();
         end.setDate(end.getDate() + days);
@@ -733,9 +798,7 @@
         const tIso = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
         $('campFromInput').value = fIso;
         $('campToInput').value = tIso;
-        const trkSel = $('campTrackSelect');
-        const trkName = trkSel.options[trkSel.selectedIndex]?.text || 'Compliance';
-        $('campNameInput').value = `${trkName} (${fIso.slice(0, 7)} -> ${tIso.slice(0, 7)})`;
+        syncCampaignDefaultName();
         $('campaignModal').classList.remove('hidden');
         updateCampaignMatchPreview();
     }
@@ -884,13 +947,18 @@
         // Campaign Modal
         $('closeCampaignModalBtn').addEventListener('click', () => $('campaignModal').classList.add('hidden'));
         $('cancelCampaignModalBtn').addEventListener('click', () => $('campaignModal').classList.add('hidden'));
+        $('campNameInput').addEventListener('input', () => { app.campNameManual = true; });
         document.querySelectorAll('.quick-win-btn').forEach(btn => btn.addEventListener('click', () => {
             const end = new Date(); end.setDate(end.getDate() + Number(btn.dataset.days));
             $('campToInput').value = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
+            syncCampaignDefaultName();
             updateCampaignMatchPreview();
         }));
         ['campTrackSelect', 'campFromInput', 'campToInput', 'campIncludeOverdue', 'campExcludeInactive'].forEach(id => {
-            $(id).addEventListener('change', updateCampaignMatchPreview);
+            $(id).addEventListener('change', () => {
+                if (['campTrackSelect', 'campFromInput', 'campToInput'].includes(id)) syncCampaignDefaultName();
+                updateCampaignMatchPreview();
+            });
         });
         $('campaignForm').addEventListener('submit', async (ev) => {
             ev.preventDefault();
@@ -971,6 +1039,15 @@
         });
 
         // Dispatch & Contacts
+        $('pruneContactsBtn').addEventListener('click', async () => {
+            const res = app.backendOnline
+                ? await apiJson('/api/contacts/prune-unused', { method: 'POST', body: '{}' })
+                : { removed_count: DEMO.pruneUnusedContacts() };
+            showToast(app.lang === 'ro'
+                ? `${res.removed_count} servicii fără angajați au fost eliminate.`
+                : `Removed ${res.removed_count} unused service contact(s).`);
+            await refreshWorkspace();
+        });
         $('saveContactsBtn').addEventListener('click', async () => {
             const list = [...document.querySelectorAll('#contactsTableBody tr')].map(tr => ({
                 service_unit: tr.dataset.unit,
@@ -1005,6 +1082,7 @@
             $('addTrackForm').reset();
             await refreshWorkspace();
         });
+        $('undoLastBtn').addEventListener('click', () => handleUndo(null));
         $('resetDemoBtn').addEventListener('click', async () => {
             if (app.backendOnline) await apiJson('/api/workspace/reset-demo', { method: 'POST', body: '{}' });
             else DEMO.resetDemo();

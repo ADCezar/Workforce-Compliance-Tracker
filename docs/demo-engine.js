@@ -131,8 +131,24 @@
         const raw = cleanWs(notes);
         if (!raw) return ['active', ''];
         const norm = stripDiacritics(raw).toLowerCase();
-        if (/(contract incheiat|cim incheiat|incetat|terminated|resigned)/.test(norm)) return ['ended', raw];
-        if (/(suspendat|suspendare|\bcm\b|\bccc\b|concediu|parental|maternity|\bcfp\b|suspended)/.test(norm)) return ['suspended', raw];
+        const spanM = norm.match(/(\d{1,2}[./-]\d{1,2}[./-]\d{4}(?:\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{4})?)/);
+        const span = spanM ? spanM[1].replace(/\s*[-–]\s*/, ' - ') : '';
+
+        if (/(contract incheiat|cim incheiat|contract incetat|incetare cim|incetare contract|desfacere cim|incetare|incetat|demisie|pensionare|pensionat|terminated|resigned|offboarded|plecat)/.test(norm)) {
+            return ['ended', span ? `Încetare CIM: ${span}` : 'Încetare CIM'];
+        }
+        if (/(crestere copil|ingrijire copil|parental|maternity)|\bccc\b/.test(norm)) {
+            return ['suspended', span ? `CCC: ${span}` : 'CCC'];
+        }
+        if (/(fara plata|unpaid leave)|\bcfp\b/.test(norm)) {
+            return ['suspended', span ? `CFP: ${span}` : 'CFP'];
+        }
+        if (/(concediu medical|medical leave)|\bcm\b/.test(norm)) {
+            return ['suspended', span ? `CM: ${span}` : 'CM'];
+        }
+        if (/(suspendat|suspendare|suspended|concediu)/.test(norm)) {
+            return ['suspended', span ? `Suspendat: ${span}` : 'Suspendat'];
+        }
         return ['active', ''];
     }
 
@@ -283,14 +299,35 @@
         if (memState) return memState;
         try {
             const raw = localStorage.getItem(STORAGE_KEY);
-            if (raw) { memState = JSON.parse(raw); return memState; }
+            if (raw) {
+                memState = JSON.parse(raw);
+                if (!Array.isArray(memState.undoStack)) memState.undoStack = [];
+                return memState;
+            }
         } catch { /* ignore */ }
         memState = createSeedState();
+        memState.undoStack = [];
         saveState();
         return memState;
     }
     function saveState() {
         try { localStorage.setItem(STORAGE_KEY, JSON.stringify(memState)); } catch { /* ignore */ }
+    }
+    function recordDemoUndo(st, action, summary) {
+        const auditId = Date.now() + Math.floor(Math.random() * 1000);
+        const snap = JSON.parse(JSON.stringify({
+            tracks: st.tracks,
+            employees: st.employees,
+            campaigns: st.campaigns,
+            contacts: st.contacts,
+            nextEmpId: st.nextEmpId,
+            nextCampId: st.nextCampId,
+            nextItemId: st.nextItemId
+        }));
+        if (!Array.isArray(st.undoStack)) st.undoStack = [];
+        st.undoStack.unshift({ audit_id: auditId, summary, snap });
+        if (st.undoStack.length > 10) st.undoStack.length = 10;
+        st.audit.unshift({ id: auditId, ts: Date.now() / 1000, action, summary });
     }
 
     function enrichEmp(e) {
@@ -508,7 +545,7 @@
                 campaigns: st.campaigns.map(c => ({ ...c, counts: { total: c.items.length, fa_ok_count: c.items.filter(x => x.fa_status === 'fa_ok').length, unapplied_fa_count: c.items.filter(x => x.fa_status === 'fa_ok' && !x.applied_to_master).length } })),
                 contacts: st.contacts,
                 filters: { departments: [...new Set(emps.map(e => e.department).filter(Boolean))].sort(), service_units: [...new Set(emps.map(e => e.service_unit).filter(Boolean))].sort() },
-                audit_recent: st.audit.slice(0, 20)
+                audit_recent: st.audit.slice(0, 20).map(a => ({ ...a, can_undo: (st.undoStack || []).some(u => u.audit_id === a.id) }))
             };
         },
         listEmployees(f = {}) {
@@ -542,16 +579,19 @@
                 if (ex || dur || val || r.scheduled_date || r.conditional) recObj[k] = { track_slug: k, exam_date: ex, duration_months: dur, valid_until: val, conditional: !!r.conditional, scheduled_date: parseDate(r.scheduled_date) };
             }
             if (id) {
+                recordDemoUndo(st, 'EMP_UPDATE', `Updated employee ${payload.full_name}.`);
                 const idx = st.employees.findIndex(x => x.id === Number(id));
                 if (idx >= 0) st.employees[idx] = { ...st.employees[idx], ...payload, contract_status: payload.contract_status || cst, suspension_info: si, records: recObj };
             } else {
+                recordDemoUndo(st, 'EMP_CREATE', `Added employee ${payload.full_name}.`);
                 st.employees.push({ id: st.nextEmpId++, ...payload, contract_status: payload.contract_status || cst, suspension_info: si, records: recObj });
-                st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'EMP_CREATE', summary: `Added employee ${payload.full_name}.` });
             }
             saveState();
         },
         deleteEmployee(id) {
             const st = loadState();
+            const emp = st.employees.find(e => e.id === Number(id));
+            if (emp) recordDemoUndo(st, 'EMP_DELETE', `Removed employee ${emp.full_name}.`);
             st.employees = st.employees.filter(e => e.id !== Number(id));
             saveState();
         },
@@ -593,13 +633,15 @@
                 return { id: st.nextItemId++, employee_id: e.id, track_slug: p.track_slug, snapshot_exam_date: r.exam_date, snapshot_duration: r.duration_months, snapshot_valid_until: r.valid_until, scheduled_date: r.scheduled_date, fa_status: r.scheduled_date ? 'to_notify' : 'pending', fa_note: '', applied_to_master: false };
             });
             const camp = { id: st.nextCampId++, name: p.name, track_slug: p.track_slug, date_from: p.date_from, date_to: p.date_to, include_overdue: p.include_overdue, exclude_inactive: p.exclude_inactive, status: 'active', items };
+            recordDemoUndo(st, 'CAMPAIGN_CREATE', `Created cycle '${p.name}' (${items.length} staff).`);
             st.campaigns.unshift(camp);
-            st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'CAMPAIGN_CREATE', summary: `Created cycle '${p.name}' (${items.length} staff).` });
             saveState();
             return this.getCampaign(camp.id);
         },
         deleteCampaign(id) {
             const st = loadState();
+            const camp = st.campaigns.find(c => c.id === Number(id));
+            if (camp) recordDemoUndo(st, 'CAMPAIGN_DELETE', `Deleted cycle '${camp.name}'.`);
             st.campaigns = st.campaigns.filter(c => c.id !== Number(id));
             saveState();
         },
@@ -691,10 +733,12 @@
         commitImport(rows, headers, mappingSpec, mode) {
             const st = loadState();
             const res = applyMappingClient(headers, rows, mappingSpec);
+            recordDemoUndo(st, 'IMPORT_COMMIT', `Imported ${res.employees.length} rows cleanly in Browser Demo.`);
             if (mode === 'replace') {
                 st.tracks = res.tracks;
                 st.employees = [];
                 st.campaigns = [];
+                st.contacts = [];
                 st.nextEmpId = 1;
             }
             res.employees.forEach(e => {
@@ -703,9 +747,8 @@
             });
             const units = [...new Set(st.employees.map(e => e.service_unit).filter(Boolean))];
             units.forEach(u => {
-                if (!st.contacts.some(c => c.service_unit === u)) st.contacts.push({ service_unit: u, manager_name: `${u.split(' ')[0]} Lead`, manager_email: `${cleanFileName(u).toLowerCase()}@example.com` });
+                if (!st.contacts.some(c => c.service_unit === u)) st.contacts.push({ service_unit: u, manager_name: '', manager_email: '' });
             });
-            st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'IMPORT_COMMIT', summary: `Imported ${res.employees.length} rows cleanly in Browser Demo.` });
             saveState();
             return { result: { inserted: res.employees.length, tracks: res.tracks.length }, hygiene: res.hygiene };
         },
@@ -794,14 +837,74 @@
                 return { service_unit: u, manager_name: ct.manager_name || '', manager_email: ct.manager_email || `${cleanFileName(u).toLowerCase()}@example.com`, count: grp.length, attachment: `${cleanFileName(u)}.xlsx`, subject, body };
             });
         },
-        saveContacts(contacts) { const st = loadState(); st.contacts = contacts; saveState(); },
+        saveContacts(contacts) {
+            const st = loadState();
+            recordDemoUndo(st, 'CONTACTS_UPDATE', `Updated ${contacts.length} service contact(s).`);
+            st.contacts = contacts;
+            saveState();
+        },
+        deleteContact(unit) {
+            const st = loadState();
+            const before = st.contacts.length;
+            if (st.contacts.some(c => c.service_unit === unit)) recordDemoUndo(st, 'CONTACT_DELETE', `Removed service contact '${unit}'.`);
+            st.contacts = st.contacts.filter(c => c.service_unit !== unit);
+            saveState();
+            return st.contacts.length < before;
+        },
+        pruneUnusedContacts() {
+            const st = loadState();
+            const activeUnits = new Set(st.employees.map(e => e.service_unit).filter(Boolean));
+            const kept = st.contacts.filter(c => activeUnits.has(c.service_unit));
+            const removed = st.contacts.length - kept.length;
+            if (removed > 0) {
+                recordDemoUndo(st, 'CONTACTS_PRUNE', `Removed ${removed} unused service unit contact(s).`);
+                st.contacts = kept;
+                saveState();
+            }
+            return removed;
+        },
+        undo(auditId = null) {
+            const st = loadState();
+            const stack = st.undoStack || [];
+            const idx = auditId != null ? stack.findIndex(u => u.audit_id === Number(auditId)) : 0;
+            if (idx < 0 || !stack[idx]) throw new Error('No undo snapshot available.');
+            const entry = stack[idx];
+            const snap = entry.snap;
+            st.tracks = snap.tracks;
+            st.employees = snap.employees;
+            st.campaigns = snap.campaigns;
+            st.contacts = snap.contacts;
+            st.nextEmpId = snap.nextEmpId;
+            st.nextCampId = snap.nextCampId;
+            st.nextItemId = snap.nextItemId;
+            st.undoStack = stack.slice(idx + 1);
+            st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'UNDO_RESTORE', summary: `Reverted: ${entry.summary}` });
+            saveState();
+            return { undone_summary: entry.summary, employees_count: st.employees.length };
+        },
         addTrack(t) {
             const st = loadState();
+            recordDemoUndo(st, 'TRACK_UPSERT', `Added track '${t.label_en}'.`);
             const slug = t.label_en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
             const tr = { slug, label_en: t.label_en, label_ro: t.label_ro || t.label_en, color: t.color || '#059669', has_conditional: !!t.has_conditional };
             st.tracks.push(tr); saveState(); return tr;
         },
-        deleteTrack(slug) { const st = loadState(); st.tracks = st.tracks.filter(t => t.slug !== slug); saveState(); },
-        resetDemo() { memState = createSeedState(); saveState(); return memState; }
+        deleteTrack(slug) {
+            const st = loadState();
+            recordDemoUndo(st, 'TRACK_DELETE', `Deleted track '${slug}'.`);
+            st.tracks = st.tracks.filter(t => t.slug !== slug);
+            saveState();
+        },
+        resetDemo() {
+            const st = loadState();
+            recordDemoUndo(st, 'SEED_DEMO', 'Reset workspace to 64 synthetic employees.');
+            const prevAudit = st.audit;
+            const prevUndo = st.undoStack;
+            memState = createSeedState();
+            memState.audit = prevAudit;
+            memState.undoStack = prevUndo;
+            saveState();
+            return memState;
+        }
     };
 })();

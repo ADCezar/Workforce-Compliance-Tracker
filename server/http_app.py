@@ -334,6 +334,16 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"reset": res})
             return
 
+        if path == "/api/contacts/prune-unused":
+            removed = db.prune_unused_contacts()
+            self._send_json(HTTPStatus.OK, {"removed_count": removed, "contacts": db.list_contacts()})
+            return
+
+        if path == "/api/audit/undo":
+            res = db.undo_audit_action(None)
+            self._send_json(HTTPStatus.OK, {"undone": res})
+            return
+
         if path == "/api/import/preview":
             sample_kind = body.get("sample_kind")
             if sample_kind == "ro_master_xlsx":
@@ -439,6 +449,10 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
             return
 
         parts = [p for p in path.split("/") if p]
+        if len(parts) == 4 and parts[1] == "audit" and parts[2].isdigit() and parts[3] == "undo":
+            res = db.undo_audit_action(int(parts[2]))
+            self._send_json(HTTPStatus.OK, {"undone": res})
+            return
         if len(parts) == 4 and parts[1] == "campaigns" and parts[2].isdigit():
             cid = int(parts[2])
             action = parts[3]
@@ -505,6 +519,11 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                 return
         elif len(parts) == 3 and parts[1] == "tracks":
             if db.delete_track(parts[2]):
+                self._send_json(HTTPStatus.OK, {"deleted": True})
+                return
+        elif len(parts) >= 3 and parts[1] == "contacts":
+            unit = "/".join(parts[2:])
+            if db.delete_contact(unit):
                 self._send_json(HTTPStatus.OK, {"deleted": True})
                 return
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Resource not found"})

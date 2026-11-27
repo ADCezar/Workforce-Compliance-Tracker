@@ -199,6 +199,58 @@ class TestComplianceHttpApi(unittest.TestCase):
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(commit_raw)["hygiene"]["imported_rows"], 1)
 
+        # Replace import must clear old demo contacts and keep only uploaded units
+        _, _, ct_raw = self._req("/api/contacts")
+        units = [c["service_unit"] for c in json.loads(ct_raw)["contacts"]]
+        self.assertEqual(units, ["Mentenanta"])
+
+    def test_contact_delete_prune_and_workspace_undo(self) -> None:
+        # Initial demo has 64 employees and 7 contacts
+        _, _, d0 = self._req("/api/dashboard")
+        self.assertEqual(json.loads(d0)["summary"]["total_employees"], 64)
+
+        # Add an orphan service contact -> prune removes only unused ones
+        self._req(
+            "/api/contacts",
+            method="PUT",
+            body={"contacts": [{"service_unit": "Stale Unit / Temp", "manager_name": "X", "manager_email": "x@example.com"}]},
+        )
+        st, _, prune_raw = self._req("/api/contacts/prune-unused", method="POST", body={})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(prune_raw)["removed_count"], 1)
+
+        # Delete a real contact then restore via undo
+        st, _, del_raw = self._req("/api/contacts/Fleet%20Dispatch", method="DELETE")
+        self.assertEqual(st, 200)
+        self.assertTrue(json.loads(del_raw)["deleted"])
+
+        _, _, ct1 = self._req("/api/contacts")
+        self.assertNotIn("Fleet Dispatch", [c["service_unit"] for c in json.loads(ct1)["contacts"]])
+
+        st, _, undo1 = self._req("/api/audit/undo", method="POST", body={})
+        self.assertEqual(st, 200)
+        self.assertIn("Fleet Dispatch", json.loads(undo1)["undone"]["undone_summary"])
+
+        _, _, ct2 = self._req("/api/contacts")
+        self.assertIn("Fleet Dispatch", [c["service_unit"] for c in json.loads(ct2)["contacts"]])
+
+        # Replace with 6 CSV employees, then revert back to 64 via /api/audit/<id>/undo
+        st, _, prev_raw = self._req("/api/import/preview", method="POST", body={"sample_kind": "generic_certs_csv"})
+        prev = json.loads(prev_raw)
+        self._req(
+            "/api/import/commit",
+            method="POST",
+            body={"sample_kind": "generic_certs_csv", "mapping": {"columns": prev["columns"], "tracks": prev["detected_tracks"]}, "mode": "replace"},
+        )
+        _, _, d_after = self._req("/api/dashboard")
+        self.assertEqual(json.loads(d_after)["summary"]["total_employees"], 6)
+
+        _, _, aud_raw = self._req("/api/audit")
+        imp_entry = next(e for e in json.loads(aud_raw)["entries"] if e["action"] == "IMPORT_COMMIT" and e["can_undo"])
+        st, _, undo2 = self._req(f"/api/audit/{imp_entry['id']}/undo", method="POST", body={})
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(undo2)["undone"]["employees_count"], 64)
+
 
 if __name__ == "__main__":
     unittest.main()

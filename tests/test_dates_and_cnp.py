@@ -69,9 +69,14 @@ class TestDatesAndCnp(unittest.TestCase):
         self.assertEqual(parse_duration_months("3 luni"), 3)
         self.assertEqual(parse_duration_months("1 an"), 12)
 
-        self.assertEqual(parse_contract_from_notes("CM: 05.11.2026 - 12.12.2026")[0], "suspended")
-        self.assertEqual(parse_contract_from_notes("Contract încheiat 01.10.2026")[0], "ended")
-        self.assertEqual(parse_contract_from_notes("Programare confirmata")[0], "active")
+        self.assertEqual(parse_contract_from_notes("CM: 05.11.2026 - 12.12.2026"), ("suspended", "CM: 05.11.2026 - 12.12.2026"))
+        self.assertEqual(
+            parse_contract_from_notes("Suspendare CIM-CCC în per. 20/07/2024 - 24/04/2026"),
+            ("suspended", "CCC: 20/07/2024 - 24/04/2026"),
+        )
+        self.assertEqual(parse_contract_from_notes("Contract încheiat 01.10.2026"), ("ended", "Încetare CIM: 01.10.2026"))
+        self.assertEqual(parse_contract_from_notes("Încetare CIM 16/06/2025"), ("ended", "Încetare CIM: 16/06/2025"))
+        self.assertEqual(parse_contract_from_notes("Programare confirmata"), ("active", ""))
 
 
 if __name__ == "__main__":

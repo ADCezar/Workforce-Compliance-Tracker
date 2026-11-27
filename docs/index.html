@@ -339,7 +339,10 @@
                                 <h2 data-i18n="dispatchTitle">Service Unit Manager Directory &amp; Email Dispatch</h2>
                                 <p class="muted small" data-i18n="dispatchDesc">Assign manager emails per Compartiment, preview localized dispatch emails, download .eml Outlook drafts with Excel sheets pre-attached, or send via .env SMTP.</p>
                             </div>
-                            <button type="button" class="btn btn-primary btn-sm" id="saveContactsBtn" data-i18n="btnSaveContacts">Save Directory</button>
+                            <div class="btn-group">
+                                <button type="button" class="btn btn-outline btn-sm" id="pruneContactsBtn" data-i18n="btnPruneContacts">Prune Unused Units</button>
+                                <button type="button" class="btn btn-primary btn-sm" id="saveContactsBtn" data-i18n="btnSaveContacts">Save Directory</button>
+                            </div>
                         </div>
 
                         <div class="smtp-banner" id="smtpStatusBanner"></div>
@@ -351,6 +354,7 @@
                                         <th data-i18n="colServiceUnit">Service Unit</th>
                                         <th data-i18n="colManagerName">Unit Manager Name</th>
                                         <th data-i18n="colManagerEmail">Manager Email</th>
+                                        <th data-i18n="colAction">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody id="contactsTableBody"></tbody>
@@ -402,7 +406,10 @@
                         <div class="card">
                             <div class="card-head">
                                 <h2 data-i18n="auditTitle">Workspace Audit Trail</h2>
-                                <button type="button" class="btn btn-danger-outline btn-sm" id="resetDemoBtn" data-i18n="btnResetDemo">Reset Demo Data (64 Staff)</button>
+                                <div class="btn-group">
+                                    <button type="button" class="btn btn-outline btn-sm" id="undoLastBtn" data-i18n="btnUndoLast">↶ Undo Last</button>
+                                    <button type="button" class="btn btn-danger-outline btn-sm" id="resetDemoBtn" data-i18n="btnResetDemo">Reset Demo Data (64 Staff)</button>
+                                </div>
                             </div>
                             <div id="auditLogList" class="audit-list"></div>
                         </div>

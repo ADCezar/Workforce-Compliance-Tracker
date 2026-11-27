@@ -37,11 +37,12 @@ class ComplianceDatabase:
             self._conn.execute("PRAGMA journal_mode=WAL")
             self._conn.execute("PRAGMA foreign_keys=ON")
             self._init_schema()
+            self._refresh_legacy_contract_notes()
             if seed_demo:
                 emp_cnt = self._conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
                 trk_cnt = self._conn.execute("SELECT COUNT(*) FROM compliance_tracks").fetchone()[0]
                 if emp_cnt == 0 and trk_cnt == 0:
-                    self.reset_to_synthetic_demo()
+                    self.reset_to_synthetic_demo(preserve_history=False)
 
     def close(self) -> None:
         with self._lock:
@@ -136,28 +137,85 @@ class ComplianceDatabase:
                 summary TEXT NOT NULL,
                 details_json TEXT NOT NULL DEFAULT '{}'
             );
+
+            CREATE TABLE IF NOT EXISTS undo_snapshots (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                audit_id INTEGER NOT NULL,
+                summary TEXT NOT NULL,
+                snapshot_json TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
             """
         )
         self._conn.commit()
 
-    def _log(self, action: str, summary: str, details: Optional[Dict[str, Any]] = None) -> None:
-        self._conn.execute(
+    def _log(self, action: str, summary: str, details: Optional[Dict[str, Any]] = None) -> int:
+        cur = self._conn.execute(
             "INSERT INTO audit_log (ts, action, summary, details_json) VALUES (?, ?, ?, ?)",
             (time.time(), action, summary, json.dumps(details or {}, ensure_ascii=False)),
         )
+        return int(cur.lastrowid)
 
-    def reset_to_synthetic_demo(self) -> Dict[str, Any]:
+    def _capture_snapshot(self) -> str:
+        snap = {
+            "compliance_tracks": [dict(r) for r in self._conn.execute("SELECT * FROM compliance_tracks").fetchall()],
+            "employees": [dict(r) for r in self._conn.execute("SELECT * FROM employees").fetchall()],
+            "compliance_records": [dict(r) for r in self._conn.execute("SELECT * FROM compliance_records").fetchall()],
+            "campaigns": [dict(r) for r in self._conn.execute("SELECT * FROM campaigns").fetchall()],
+            "campaign_items": [dict(r) for r in self._conn.execute("SELECT * FROM campaign_items").fetchall()],
+            "service_contacts": [dict(r) for r in self._conn.execute("SELECT * FROM service_contacts").fetchall()],
+        }
+        return json.dumps(snap, ensure_ascii=False)
+
+    def _save_undo_snapshot(self, audit_id: int, summary: str, snapshot_json: str) -> None:
+        self._conn.execute(
+            "INSERT INTO undo_snapshots (audit_id, summary, snapshot_json, created_at) VALUES (?, ?, ?, ?)",
+            (audit_id, summary, snapshot_json, time.time()),
+        )
+        self._conn.execute(
+            "DELETE FROM undo_snapshots WHERE id NOT IN (SELECT id FROM undo_snapshots ORDER BY id DESC LIMIT 15)"
+        )
+
+    def _log_with_undo(
+        self, action: str, summary: str, snapshot_json: str, details: Optional[Dict[str, Any]] = None
+    ) -> int:
+        audit_id = self._log(action, summary, details)
+        self._save_undo_snapshot(audit_id, summary, snapshot_json)
+        return audit_id
+
+    def _refresh_legacy_contract_notes(self) -> None:
+        """Re-evaluate existing employee notes cleanly when parser rules improve across restarts."""
+        rows = self._conn.execute(
+            "SELECT id, contract_status, suspension_info, notes FROM employees WHERE TRIM(notes) != ''"
+        ).fetchall()
+        changed = 0
+        for r in rows:
+            new_st, new_info = parse_contract_from_notes(r["notes"])
+            if new_st != r["contract_status"] or new_info != r["suspension_info"]:
+                self._conn.execute(
+                    "UPDATE employees SET contract_status = ?, suspension_info = ? WHERE id = ?",
+                    (new_st, new_info, r["id"]),
+                )
+                changed += 1
+        if changed:
+            self._conn.commit()
+
+    def reset_to_synthetic_demo(self, preserve_history: bool = True) -> Dict[str, Any]:
         """Replace current tables with a clean 64-employee GDPR-safe synthetic dataset."""
         data = generate_synthetic_workspace()
         now = time.time()
         with self._lock:
+            has_existing = self._conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0] > 0
+            snap = self._capture_snapshot() if (preserve_history and has_existing) else None
             self._conn.execute("DELETE FROM campaign_items")
             self._conn.execute("DELETE FROM campaigns")
             self._conn.execute("DELETE FROM compliance_records")
             self._conn.execute("DELETE FROM employees")
             self._conn.execute("DELETE FROM compliance_tracks")
             self._conn.execute("DELETE FROM service_contacts")
-            self._conn.execute("DELETE FROM audit_log")
+            if not preserve_history:
+                self._conn.execute("DELETE FROM undo_snapshots")
+                self._conn.execute("DELETE FROM audit_log")
 
             for tr in data["tracks"]:
                 self._conn.execute(
@@ -229,7 +287,11 @@ class ComplianceDatabase:
                     (ct["service_unit"], ct["manager_name"], ct["manager_email"], now),
                 )
 
-            self._log("SEED_DEMO", f"Initialized synthetic workspace ({len(data['employees'])} employees, {len(data['tracks'])} tracks).")
+            summary = f"Initialized synthetic workspace ({len(data['employees'])} employees, {len(data['tracks'])} tracks)."
+            if snap is not None:
+                self._log_with_undo("SEED_DEMO", summary, snap)
+            else:
+                self._log("SEED_DEMO", summary)
             self._conn.commit()
         return {"employees": len(data["employees"]), "tracks": len(data["tracks"])}
 
@@ -257,6 +319,7 @@ class ComplianceDatabase:
         has_cond = int(bool(track.get("has_conditional", False)))
         sort_order = int(track.get("sort_order", 20))
         with self._lock:
+            snap = self._capture_snapshot()
             self._conn.execute(
                 """
                 INSERT INTO compliance_tracks (slug, label_en, label_ro, color, has_conditional, sort_order)
@@ -269,14 +332,17 @@ class ComplianceDatabase:
                 """,
                 (slug, label_en, label_ro, color, has_cond, sort_order),
             )
-            self._log("TRACK_UPSERT", f"Saved compliance track '{label_en}' ({slug}).")
+            self._log_with_undo("TRACK_UPSERT", f"Saved compliance track '{label_en}' ({slug}).", snap)
             self._conn.commit()
         return {"slug": slug, "label_en": label_en, "label_ro": label_ro, "color": color, "has_conditional": bool(has_cond)}
 
     def delete_track(self, slug: str) -> bool:
         with self._lock:
+            snap = self._capture_snapshot()
             cur = self._conn.execute("DELETE FROM compliance_tracks WHERE slug = ?", (slug,))
             self._conn.execute("DELETE FROM compliance_records WHERE track_slug = ?", (slug,))
+            if cur.rowcount > 0:
+                self._log_with_undo("TRACK_DELETE", f"Deleted compliance track '{slug}'.", snap)
             self._conn.commit()
             return cur.rowcount > 0
 
@@ -419,6 +485,7 @@ class ComplianceDatabase:
         now = time.time()
 
         with self._lock:
+            snap = self._capture_snapshot()
             cur = self._conn.execute(
                 """
                 INSERT INTO employees
@@ -447,7 +514,7 @@ class ComplianceDatabase:
                     "INSERT OR IGNORE INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, '', '', ?)",
                     (service_unit, now),
                 )
-            self._log("EMP_CREATE", f"Added employee {full_name} ({service_unit or 'Unassigned'}).")
+            self._log_with_undo("EMP_CREATE", f"Added employee {full_name} ({service_unit or 'Unassigned'}).", snap)
             self._conn.commit()
         return self.get_employee(emp_id)  # type: ignore[return-value]
 
@@ -464,6 +531,7 @@ class ComplianceDatabase:
         now = time.time()
 
         with self._lock:
+            snap = self._capture_snapshot()
             self._conn.execute(
                 """
                 UPDATE employees SET
@@ -494,7 +562,7 @@ class ComplianceDatabase:
                     "INSERT OR IGNORE INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, '', '', ?)",
                     (service_unit, now),
                 )
-            self._log("EMP_UPDATE", f"Updated record for {full_name}.")
+            self._log_with_undo("EMP_UPDATE", f"Updated record for {full_name}.", snap)
             self._conn.commit()
         return self.get_employee(emp_id)
 
@@ -503,8 +571,9 @@ class ComplianceDatabase:
             existing = self.get_employee(emp_id)
             if not existing:
                 return False
+            snap = self._capture_snapshot()
             self._conn.execute("DELETE FROM employees WHERE id = ?", (emp_id,))
-            self._log("EMP_DELETE", f"Removed employee {existing['full_name']}.")
+            self._log_with_undo("EMP_DELETE", f"Removed employee {existing['full_name']}.", snap)
             self._conn.commit()
             return True
 
@@ -521,12 +590,14 @@ class ComplianceDatabase:
         inserted = 0
         updated = 0
         with self._lock:
+            snap = self._capture_snapshot()
             if mode == "replace":
                 self._conn.execute("DELETE FROM campaign_items")
                 self._conn.execute("DELETE FROM campaigns")
                 self._conn.execute("DELETE FROM compliance_records")
                 self._conn.execute("DELETE FROM employees")
                 self._conn.execute("DELETE FROM compliance_tracks")
+                self._conn.execute("DELETE FROM service_contacts")
 
             for idx, tr in enumerate(tracks):
                 slug = tr["slug"]
@@ -604,9 +675,10 @@ class ComplianceDatabase:
                     (unit, now),
                 )
 
-            self._log(
+            self._log_with_undo(
                 "IMPORT_COMMIT",
                 f"Imported {inserted + updated} employee(s) ({mode} mode; {len(tracks)} track(s)).",
+                snap,
                 hygiene or {},
             )
             self._conn.commit()
@@ -750,6 +822,7 @@ class ComplianceDatabase:
         )
         now = time.time()
         with self._lock:
+            snap = self._capture_snapshot()
             cur = self._conn.execute(
                 """
                 INSERT INTO campaigns (name, track_slug, date_from, date_to, include_overdue, exclude_inactive, status, created_at)
@@ -773,7 +846,7 @@ class ComplianceDatabase:
                         "to_notify" if rec.get("scheduled_date") else "pending", now,
                     ),
                 )
-            self._log("CAMPAIGN_CREATE", f"Created campaign '{name}' with {len(matches)} employee(s).")
+            self._log_with_undo("CAMPAIGN_CREATE", f"Created campaign '{name}' with {len(matches)} employee(s).", snap)
             self._conn.commit()
         return self.get_campaign(cid)  # type: ignore[return-value]
 
@@ -782,8 +855,9 @@ class ComplianceDatabase:
             row = self._conn.execute("SELECT name FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
             if not row:
                 return False
+            snap = self._capture_snapshot()
             self._conn.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
-            self._log("CAMPAIGN_DELETE", f"Deleted campaign '{row['name']}'.")
+            self._log_with_undo("CAMPAIGN_DELETE", f"Deleted campaign '{row['name']}'.", snap)
             self._conn.commit()
             return True
 
@@ -824,6 +898,7 @@ class ComplianceDatabase:
             camp = self._conn.execute("SELECT id FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
             if not camp:
                 return None
+            snap = self._capture_snapshot()
             rows = self._conn.execute(
                 """
                 SELECT ci.id, ci.employee_id, ci.track_slug, ci.applied_to_master, e.service_unit
@@ -846,7 +921,7 @@ class ComplianceDatabase:
                 if has_fa:
                     self._conn.execute("UPDATE campaign_items SET fa_status = ?, updated_at = ? WHERE id = ?", (fa_val, now, r["id"]))
                 updated_cnt += 1
-            self._log("CAMPAIGN_BULK", f"Bulk updated {updated_cnt} item(s) in campaign #{campaign_id}.")
+            self._log_with_undo("CAMPAIGN_BULK", f"Bulk updated {updated_cnt} item(s) in campaign #{campaign_id}.", snap)
             self._conn.commit()
         return self.get_campaign(campaign_id)
 
@@ -858,6 +933,7 @@ class ComplianceDatabase:
             camp = self._conn.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
             if not camp:
                 raise ValueError("Campaign not found.")
+            snap = self._capture_snapshot()
             ready = self._conn.execute(
                 "SELECT * FROM campaign_items WHERE campaign_id = ? AND fa_status = 'fa_ok' AND applied_to_master = 0",
                 (campaign_id,),
@@ -895,9 +971,10 @@ class ComplianceDatabase:
             ).fetchone()[0]
             if applied_count > 0 and remaining == 0:
                 self._conn.execute("UPDATE campaigns SET status = 'completed' WHERE id = ?", (campaign_id,))
-            self._log(
+            self._log_with_undo(
                 "APPLY_FA_MASTER",
                 f"Applied {applied_count} completed FA checkup(s) from '{camp['name']}' to Master DB.",
+                snap,
             )
             self._conn.commit()
         return {"applied_count": applied_count, "campaign": self.get_campaign(campaign_id)}
@@ -915,6 +992,7 @@ class ComplianceDatabase:
     def upsert_contacts(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         now = time.time()
         with self._lock:
+            snap = self._capture_snapshot()
             for item in items:
                 unit = clean_whitespace(item.get("service_unit"))
                 if not unit:
@@ -930,19 +1008,122 @@ class ComplianceDatabase:
                     """,
                     (unit, clean_whitespace(item.get("manager_name")), clean_whitespace(item.get("manager_email")), now),
                 )
-            self._log("CONTACTS_UPDATE", f"Updated directory contacts for {len(items)} service unit(s).")
+            self._log_with_undo("CONTACTS_UPDATE", f"Updated directory contacts for {len(items)} service unit(s).", snap)
             self._conn.commit()
         return self.list_contacts()
 
+    def delete_contact(self, service_unit: str) -> bool:
+        unit = clean_whitespace(service_unit)
+        with self._lock:
+            snap = self._capture_snapshot()
+            cur = self._conn.execute("DELETE FROM service_contacts WHERE service_unit = ?", (unit,))
+            if cur.rowcount > 0:
+                self._log_with_undo("CONTACT_DELETE", f"Removed directory contact '{unit}'.", snap)
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    def prune_unused_contacts(self) -> int:
+        with self._lock:
+            snap = self._capture_snapshot()
+            cur = self._conn.execute(
+                """
+                DELETE FROM service_contacts
+                WHERE service_unit NOT IN (
+                    SELECT DISTINCT service_unit FROM employees WHERE TRIM(service_unit) != ''
+                )
+                """
+            )
+            removed = int(cur.rowcount or 0)
+            if removed > 0:
+                self._log_with_undo("CONTACTS_PRUNE", f"Removed {removed} unused service unit contact(s).", snap)
+            self._conn.commit()
+            return removed
+
     def list_audit_log(self, limit: int = 50) -> List[Dict[str, Any]]:
         with self._lock:
+            snap_ids = {r[0] for r in self._conn.execute("SELECT audit_id FROM undo_snapshots").fetchall()}
             rows = self._conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
             out = []
             for r in rows:
                 d = dict(r)
                 d["details"] = json.loads(d.pop("details_json") or "{}")
+                d["can_undo"] = d["id"] in snap_ids
                 out.append(d)
             return out
+
+    def undo_audit_action(self, audit_id: Optional[int] = None) -> Dict[str, Any]:
+        """Restore workspace tables from pre-action snapshot (parent-first FK-safe order)."""
+        with self._lock:
+            if audit_id is not None:
+                row = self._conn.execute("SELECT * FROM undo_snapshots WHERE audit_id = ? ORDER BY id DESC LIMIT 1", (audit_id,)).fetchone()
+            else:
+                row = self._conn.execute("SELECT * FROM undo_snapshots ORDER BY id DESC LIMIT 1").fetchone()
+            if not row:
+                raise ValueError("No undo snapshot available for this action.")
+            snap = json.loads(row["snapshot_json"])
+
+            self._conn.execute("DELETE FROM campaign_items")
+            self._conn.execute("DELETE FROM campaigns")
+            self._conn.execute("DELETE FROM compliance_records")
+            self._conn.execute("DELETE FROM employees")
+            self._conn.execute("DELETE FROM compliance_tracks")
+            self._conn.execute("DELETE FROM service_contacts")
+
+            for tr in snap.get("compliance_tracks", []):
+                self._conn.execute(
+                    "INSERT INTO compliance_tracks (id, slug, label_en, label_ro, color, has_conditional, sort_order) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (tr["id"], tr["slug"], tr["label_en"], tr["label_ro"], tr["color"], tr["has_conditional"], tr["sort_order"]),
+                )
+            for e in snap.get("employees", []):
+                self._conn.execute(
+                    """
+                    INSERT INTO employees
+                    (id, full_name, national_id, service_unit, department, job_title, email, phone, contract_status, suspension_info, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        e["id"], e["full_name"], e["national_id"], e["service_unit"], e["department"],
+                        e["job_title"], e["email"], e["phone"], e["contract_status"],
+                        e["suspension_info"], e["notes"], e["created_at"], e["updated_at"],
+                    ),
+                )
+            for rec in snap.get("compliance_records", []):
+                self._conn.execute(
+                    """
+                    INSERT INTO compliance_records
+                    (id, employee_id, track_slug, exam_date, duration_months, valid_until, conditional, scheduled_date)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (rec["id"], rec["employee_id"], rec["track_slug"], rec["exam_date"], rec["duration_months"], rec["valid_until"], rec["conditional"], rec["scheduled_date"]),
+                )
+            for c in snap.get("campaigns", []):
+                self._conn.execute(
+                    """
+                    INSERT INTO campaigns
+                    (id, name, track_slug, date_from, date_to, include_overdue, exclude_inactive, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (c["id"], c["name"], c["track_slug"], c["date_from"], c["date_to"], c["include_overdue"], c["exclude_inactive"], c["status"], c["created_at"]),
+                )
+            for ci in snap.get("campaign_items", []):
+                self._conn.execute(
+                    """
+                    INSERT INTO campaign_items
+                    (id, campaign_id, employee_id, track_slug, snapshot_exam_date, snapshot_duration, snapshot_valid_until, scheduled_date, fa_status, fa_note, applied_to_master, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (ci["id"], ci["campaign_id"], ci["employee_id"], ci["track_slug"], ci["snapshot_exam_date"], ci["snapshot_duration"], ci["snapshot_valid_until"], ci["scheduled_date"], ci["fa_status"], ci["fa_note"], ci["applied_to_master"], ci["updated_at"]),
+                )
+            for ct in snap.get("service_contacts", []):
+                self._conn.execute(
+                    "INSERT INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, ?, ?, ?)",
+                    (ct["service_unit"], ct["manager_name"], ct["manager_email"], ct["updated_at"]),
+                )
+
+            self._conn.execute("DELETE FROM undo_snapshots WHERE id >= ?", (row["id"],))
+            self._log("UNDO_RESTORE", f"Reverted: {row['summary']}")
+            self._conn.commit()
+            return {"undone_summary": row["summary"], "employees_count": len(snap.get("employees", []))}
 
     def get_dashboard(self) -> Dict[str, Any]:
         tracks = self.list_tracks()

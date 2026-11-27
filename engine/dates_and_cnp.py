@@ -244,40 +244,44 @@ def parse_duration_months(val: Any) -> Optional[int]:
 
 
 def parse_contract_from_notes(notes: Any) -> Tuple[str, str]:
-    """Infer generic contract status (active/suspended/ended) and suspension details from notes."""
+    """Infer generic contract status (active/suspended/ended) and priority-matched detail from notes."""
     raw = clean_whitespace(notes)
     if not raw:
         return "active", ""
     norm = strip_diacritics(raw).lower()
+    span_m = re.search(r"(\d{1,2}[./-]\d{1,2}[./-]\d{4}(?:\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{4})?)", norm)
+    span = re.sub(r"\s*[-–]\s*", " - ", span_m.group(1).strip()) if span_m else ""
 
     ended_terms = (
         "contract incheiat",
         "cim incheiat",
         "contract incetat",
+        "incetare cim",
+        "incetare contract",
+        "desfacere cim",
+        "incetare",
         "incetat",
+        "demisie",
+        "pensionare",
+        "pensionat",
         "terminated",
         "resigned",
         "offboarded",
         "plecat",
     )
     if any(term in norm for term in ended_terms):
-        return "ended", raw
+        return "ended", (f"Încetare CIM: {span}" if span else "Încetare CIM")
 
-    susp_patterns = (
-        (r"(?:concediu medical|\bcm\b)[:\s-]*(\d{2}[./-]\d{2}[./-]\d{4}(?:\s*-\s*\d{2}[./-]\d{2}[./-]\d{4})?)", "Concediu medical"),
-        (r"(?:\bccc\b|ingrijire copil|parental leave|maternity)[:\s-]*(\d{2}[./-]\d{2}[./-]\d{4}(?:\s*-\s*\d{2}[./-]\d{2}[./-]\d{4})?)?", "CCC / Parental Leave"),
-        (r"(?:suspendare(?:\s*cim)?|contract suspendat|\bcfp\b|suspended)[:\s-]*(\d{2}[./-]\d{2}[./-]\d{4}(?:\s*-\s*\d{2}[./-]\d{2}[./-]\d{4})?)?", "Suspended"),
-    )
-    found: list[str] = []
-    for pattern, label in susp_patterns:
-        for m in re.finditer(pattern, norm):
-            span = (m.group(1) or "").strip() if m.lastindex else ""
-            item = f"{label}: {span}" if span else label
-            if item not in found:
-                found.append(item)
+    if any(tok in norm for tok in ("crestere copil", "ingrijire copil", "parental", "maternity")) or re.search(r"\bccc\b", norm):
+        return "suspended", (f"CCC: {span}" if span else "CCC")
 
-    if found:
-        return "suspended", "; ".join(found)
-    if any(tok in norm for tok in ("suspendat", "suspendare", "suspended", "concediu", "medical leave")):
-        return "suspended", raw
+    if any(tok in norm for tok in ("fara plata", "unpaid leave")) or re.search(r"\bcfp\b", norm):
+        return "suspended", (f"CFP: {span}" if span else "CFP")
+
+    if any(tok in norm for tok in ("concediu medical", "medical leave")) or re.search(r"\bcm\b", norm):
+        return "suspended", (f"CM: {span}" if span else "CM")
+
+    if any(tok in norm for tok in ("suspendat", "suspendare", "suspended", "concediu")):
+        return "suspended", (f"Suspendat: {span}" if span else "Suspendat")
+
     return "active", ""
