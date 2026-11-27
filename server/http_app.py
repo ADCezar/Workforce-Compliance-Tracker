@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import traceback
+from datetime import date, datetime, time as dt_time
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any, Dict, Optional, Tuple
@@ -44,6 +45,15 @@ def _track_lookup(db: ComplianceDatabase, slug: str) -> Dict[str, Any]:
     return {"slug": slug, "label_en": slug.replace("_", " ").title(), "label_ro": slug.replace("_", " ").title()}
 
 
+def _json_default(obj: Any) -> str:
+    """Serialize native Python date/datetime/time or non-JSON values safely."""
+    if isinstance(obj, datetime):
+        return obj.date().isoformat() if obj.hour == 0 and obj.minute == 0 and obj.second == 0 else obj.isoformat()
+    if isinstance(obj, (date, dt_time)):
+        return obj.isoformat()
+    return str(obj)
+
+
 class ComplianceRequestHandler(BaseHTTPRequestHandler):
     """Handles REST JSON/binary API endpoints and serves static frontend files."""
 
@@ -57,7 +67,7 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
         return self.server.app_context  # type: ignore[attr-defined]
 
     def _send_json(self, status: int, payload: Any) -> None:
-        raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        raw = json.dumps(payload, ensure_ascii=False, default=_json_default).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))

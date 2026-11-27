@@ -1,5 +1,8 @@
 """HTTP REST integration tests against live ThreadingHTTPServer on ephemeral port."""
 
+import base64
+import datetime
+import io
 import json
 import os
 import tempfile
@@ -7,6 +10,8 @@ import threading
 import unittest
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
+
+import openpyxl
 
 from engine.dates_and_cnp import generate_valid_cnp
 from server.http_app import create_http_server
@@ -149,6 +154,50 @@ class TestComplianceHttpApi(unittest.TestCase):
 
         st, _, prev_raw = self._req(f"/api/campaigns/{camp['id']}/dispatch-preview?lang=ro")
         self.assertGreater(len(json.loads(prev_raw)["previews"]), 0)
+
+    def test_upload_xlsx_with_native_datetime_cells(self) -> None:
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = "Foaie1"
+        ws.append([
+            "Nr crt", "Nume", "Compartiment", "Aptitudine", "Durata", "Valid",
+            "Cond.", "Programare", "Cnp", "Siguranta", "Durata", "Valid",
+            "Observatii", "Functie", "Departament", "Mail", "Tel.",
+        ])
+        cnp = generate_valid_cnp("M", 1989, 3, 14, 41, 303)
+        ws.append([
+            1, "Dan Toma", "Mentenanta", datetime.datetime(2026, 4, 15, 0, 0), 12, datetime.date(2027, 4, 15),
+            "Nu", datetime.datetime(2026, 4, 10, 0, 0), cnp, datetime.datetime(2026, 5, 1, 0, 0), 12, datetime.date(2027, 5, 1),
+            "", "Inginer", "Tehnic", "dan.toma@example.com", "+40700111222",
+        ])
+        buf = io.BytesIO()
+        wb.save(buf)
+        wb.close()
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        st, _, raw = self._req(
+            "/api/import/preview",
+            method="POST",
+            body={"filename": "native_dates.xlsx", "content_b64": b64},
+        )
+        self.assertEqual(st, 200)
+        prev = json.loads(raw)
+        self.assertEqual(prev["row_count"], 1)
+        self.assertEqual(prev["columns"][5]["samples"], ["2027-04-15"])
+        self.assertEqual(prev["columns"][11]["target_field"], "track.traffic_safety.valid_until")
+
+        st, _, commit_raw = self._req(
+            "/api/import/commit",
+            method="POST",
+            body={
+                "filename": "native_dates.xlsx",
+                "content_b64": b64,
+                "mapping": {"columns": prev["columns"], "tracks": prev["detected_tracks"]},
+                "mode": "replace",
+            },
+        )
+        self.assertEqual(st, 200)
+        self.assertEqual(json.loads(commit_raw)["hygiene"]["imported_rows"], 1)
 
 
 if __name__ == "__main__":

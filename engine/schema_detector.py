@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import tempfile
+from datetime import date, datetime, time as dt_time
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import openpyxl
@@ -151,6 +152,15 @@ def _extract_headers_and_rows(matrix: List[List[Any]]) -> Tuple[List[str], List[
     return headers, data_rows
 
 
+def _normalize_excel_cell(val: Any) -> Any:
+    """Convert native Excel date/datetime/time cells to clean JSON-safe strings."""
+    if isinstance(val, datetime):
+        return val.date().isoformat() if val.hour == 0 and val.minute == 0 and val.second == 0 else val.isoformat()
+    if isinstance(val, (date, dt_time)):
+        return val.isoformat()
+    return val
+
+
 def load_tabular_file(
     filename: str,
     raw_bytes: bytes,
@@ -175,7 +185,7 @@ def load_tabular_file(
             if not chosen:
                 return {"format": "xlsx", "sheets": [], "tables": [], "selected_source": "", "headers": [], "rows": []}
             ws = wb[chosen]
-            matrix = [list(row) for row in ws.iter_rows(values_only=True)]
+            matrix = [[_normalize_excel_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
         finally:
             wb.close()
         headers, rows = _extract_headers_and_rows(matrix)
