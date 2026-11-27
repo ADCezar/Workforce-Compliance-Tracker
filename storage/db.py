@@ -1,0 +1,1054 @@
+"""SQLite WAL persistence layer for employees, dynamic compliance tracks, campaigns, and audit trails."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import threading
+import time
+from datetime import date
+from typing import Any, Dict, List, Optional, Tuple
+
+from engine.dates_and_cnp import (
+    add_months,
+    clean_whitespace,
+    compliance_state,
+    days_until,
+    parse_cnp,
+    parse_contract_from_notes,
+    parse_date,
+)
+from engine.sample_data import DEFAULT_TRACKS, generate_synthetic_workspace
+
+
+class ComplianceDatabase:
+    """Thread-safe SQLite WAL store for multi-track workforce compliance."""
+
+    def __init__(self, db_path: str, seed_demo: bool = True) -> None:
+        self.db_path = db_path
+        parent = os.path.dirname(os.path.abspath(db_path))
+        if parent:
+            os.makedirs(parent, exist_ok=True)
+        self._lock = threading.RLock()
+        self._conn = sqlite3.connect(db_path, check_same_thread=False)
+        self._conn.row_factory = sqlite3.Row
+        with self._lock:
+            self._conn.execute("PRAGMA journal_mode=WAL")
+            self._conn.execute("PRAGMA foreign_keys=ON")
+            self._init_schema()
+            if seed_demo:
+                emp_cnt = self._conn.execute("SELECT COUNT(*) FROM employees").fetchone()[0]
+                trk_cnt = self._conn.execute("SELECT COUNT(*) FROM compliance_tracks").fetchone()[0]
+                if emp_cnt == 0 and trk_cnt == 0:
+                    self.reset_to_synthetic_demo()
+
+    def close(self) -> None:
+        with self._lock:
+            self._conn.close()
+
+    def _init_schema(self) -> None:
+        self._conn.executescript(
+            """
+            CREATE TABLE IF NOT EXISTS compliance_tracks (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                slug TEXT UNIQUE NOT NULL,
+                label_en TEXT NOT NULL,
+                label_ro TEXT NOT NULL,
+                color TEXT NOT NULL DEFAULT '#2563eb',
+                has_conditional INTEGER NOT NULL DEFAULT 0,
+                sort_order INTEGER NOT NULL DEFAULT 10
+            );
+
+            CREATE TABLE IF NOT EXISTS employees (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                full_name TEXT NOT NULL,
+                national_id TEXT NOT NULL DEFAULT '',
+                service_unit TEXT NOT NULL DEFAULT '',
+                department TEXT NOT NULL DEFAULT '',
+                job_title TEXT NOT NULL DEFAULT '',
+                email TEXT NOT NULL DEFAULT '',
+                phone TEXT NOT NULL DEFAULT '',
+                contract_status TEXT NOT NULL DEFAULT 'active',
+                suspension_info TEXT NOT NULL DEFAULT '',
+                notes TEXT NOT NULL DEFAULT '',
+                created_at REAL NOT NULL,
+                updated_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS compliance_records (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                track_slug TEXT NOT NULL,
+                exam_date TEXT,
+                duration_months INTEGER,
+                valid_until TEXT,
+                conditional INTEGER NOT NULL DEFAULT 0,
+                scheduled_date TEXT,
+                UNIQUE(employee_id, track_slug)
+            );
+
+            CREATE TABLE IF NOT EXISTS campaigns (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                track_slug TEXT NOT NULL,
+                date_from TEXT NOT NULL,
+                date_to TEXT NOT NULL,
+                include_overdue INTEGER NOT NULL DEFAULT 1,
+                exclude_inactive INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS campaign_items (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+                employee_id INTEGER NOT NULL REFERENCES employees(id) ON DELETE CASCADE,
+                track_slug TEXT NOT NULL,
+                snapshot_exam_date TEXT,
+                snapshot_duration INTEGER,
+                snapshot_valid_until TEXT,
+                scheduled_date TEXT,
+                fa_status TEXT NOT NULL DEFAULT 'pending',
+                fa_note TEXT NOT NULL DEFAULT '',
+                applied_to_master INTEGER NOT NULL DEFAULT 0,
+                updated_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS mapping_presets (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT UNIQUE NOT NULL,
+                config_json TEXT NOT NULL,
+                created_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS service_contacts (
+                service_unit TEXT PRIMARY KEY,
+                manager_name TEXT NOT NULL DEFAULT '',
+                manager_email TEXT NOT NULL DEFAULT '',
+                updated_at REAL NOT NULL
+            );
+
+            CREATE TABLE IF NOT EXISTS audit_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                ts REAL NOT NULL,
+                action TEXT NOT NULL,
+                summary TEXT NOT NULL,
+                details_json TEXT NOT NULL DEFAULT '{}'
+            );
+            """
+        )
+        self._conn.commit()
+
+    def _log(self, action: str, summary: str, details: Optional[Dict[str, Any]] = None) -> None:
+        self._conn.execute(
+            "INSERT INTO audit_log (ts, action, summary, details_json) VALUES (?, ?, ?, ?)",
+            (time.time(), action, summary, json.dumps(details or {}, ensure_ascii=False)),
+        )
+
+    def reset_to_synthetic_demo(self) -> Dict[str, Any]:
+        """Replace current tables with a clean 64-employee GDPR-safe synthetic dataset."""
+        data = generate_synthetic_workspace()
+        now = time.time()
+        with self._lock:
+            self._conn.execute("DELETE FROM campaign_items")
+            self._conn.execute("DELETE FROM campaigns")
+            self._conn.execute("DELETE FROM compliance_records")
+            self._conn.execute("DELETE FROM employees")
+            self._conn.execute("DELETE FROM compliance_tracks")
+            self._conn.execute("DELETE FROM service_contacts")
+            self._conn.execute("DELETE FROM audit_log")
+
+            for tr in data["tracks"]:
+                self._conn.execute(
+                    "INSERT INTO compliance_tracks (slug, label_en, label_ro, color, has_conditional, sort_order) VALUES (?, ?, ?, ?, ?, ?)",
+                    (tr["slug"], tr["label_en"], tr["label_ro"], tr["color"], int(tr["has_conditional"]), tr.get("sort_order", 10)),
+                )
+
+            id_map: Dict[int, int] = {}
+            for emp in data["employees"]:
+                cur = self._conn.execute(
+                    """
+                    INSERT INTO employees
+                    (full_name, national_id, service_unit, department, job_title, email, phone, contract_status, suspension_info, notes, created_at, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        emp["full_name"], emp["national_id"], emp["service_unit"], emp["department"],
+                        emp["job_title"], emp["email"], emp["phone"], emp["contract_status"],
+                        emp["suspension_info"], emp["notes"], now, now,
+                    ),
+                )
+                new_id = cur.lastrowid
+                id_map[emp["id"]] = new_id
+                for slug, rec in emp["records"].items():
+                    self._conn.execute(
+                        """
+                        INSERT INTO compliance_records
+                        (employee_id, track_slug, exam_date, duration_months, valid_until, conditional, scheduled_date)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            new_id, slug, rec["exam_date"], rec["duration_months"],
+                            rec["valid_until"], int(bool(rec["conditional"])), rec["scheduled_date"],
+                        ),
+                    )
+
+            for camp in data["campaigns"]:
+                c_cur = self._conn.execute(
+                    """
+                    INSERT INTO campaigns (name, track_slug, date_from, date_to, include_overdue, exclude_inactive, status, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        camp["name"], camp["track_slug"], camp["date_from"], camp["date_to"],
+                        int(camp["include_overdue"]), int(camp["exclude_inactive"]), camp["status"], now,
+                    ),
+                )
+                cid = c_cur.lastrowid
+                for it in camp["items"]:
+                    mapped_eid = id_map.get(it["employee_id"])
+                    if not mapped_eid:
+                        continue
+                    self._conn.execute(
+                        """
+                        INSERT INTO campaign_items
+                        (campaign_id, employee_id, track_slug, snapshot_exam_date, snapshot_duration, snapshot_valid_until, scheduled_date, fa_status, fa_note, applied_to_master, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            cid, mapped_eid, it["track_slug"], it["snapshot_exam_date"],
+                            it["snapshot_duration"], it["snapshot_valid_until"], it["scheduled_date"],
+                            it["fa_status"], it["fa_note"], it["applied_to_master"], now,
+                        ),
+                    )
+
+            for ct in data["contacts"]:
+                self._conn.execute(
+                    "INSERT INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, ?, ?, ?)",
+                    (ct["service_unit"], ct["manager_name"], ct["manager_email"], now),
+                )
+
+            self._log("SEED_DEMO", f"Initialized synthetic workspace ({len(data['employees'])} employees, {len(data['tracks'])} tracks).")
+            self._conn.commit()
+        return {"employees": len(data["employees"]), "tracks": len(data["tracks"])}
+
+    # --- Tracks ---
+
+    def list_tracks(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute(
+                "SELECT slug, label_en, label_ro, color, has_conditional, sort_order FROM compliance_tracks ORDER BY sort_order ASC, id ASC"
+            ).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["has_conditional"] = bool(d["has_conditional"])
+                out.append(d)
+            return out
+
+    def upsert_track(self, track: Dict[str, Any]) -> Dict[str, Any]:
+        slug = clean_whitespace(track.get("slug")).lower().replace(" ", "_")
+        if not slug:
+            raise ValueError("Track slug is required.")
+        label_en = clean_whitespace(track.get("label_en")) or slug.title()
+        label_ro = clean_whitespace(track.get("label_ro")) or label_en
+        color = clean_whitespace(track.get("color")) or "#2563eb"
+        has_cond = int(bool(track.get("has_conditional", False)))
+        sort_order = int(track.get("sort_order", 20))
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO compliance_tracks (slug, label_en, label_ro, color, has_conditional, sort_order)
+                VALUES (?, ?, ?, ?, ?, ?)
+                ON CONFLICT(slug) DO UPDATE SET
+                    label_en = excluded.label_en,
+                    label_ro = excluded.label_ro,
+                    color = excluded.color,
+                    has_conditional = excluded.has_conditional
+                """,
+                (slug, label_en, label_ro, color, has_cond, sort_order),
+            )
+            self._log("TRACK_UPSERT", f"Saved compliance track '{label_en}' ({slug}).")
+            self._conn.commit()
+        return {"slug": slug, "label_en": label_en, "label_ro": label_ro, "color": color, "has_conditional": bool(has_cond)}
+
+    def delete_track(self, slug: str) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM compliance_tracks WHERE slug = ?", (slug,))
+            self._conn.execute("DELETE FROM compliance_records WHERE track_slug = ?", (slug,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    # --- Employees ---
+
+    def _enrich_employee(self, row: sqlite3.Row, rec_rows: List[sqlite3.Row]) -> Dict[str, Any]:
+        d = dict(row)
+        cnp_info = parse_cnp(d.get("national_id", ""))
+        records: Dict[str, Dict[str, Any]] = {}
+        for r in rec_rows:
+            rd = dict(r)
+            rd["conditional"] = bool(rd["conditional"])
+            rd["state"] = compliance_state(rd.get("valid_until"))
+            rd["days_left"] = days_until(rd.get("valid_until"))
+            records[rd["track_slug"]] = rd
+        d["cnp_info"] = {
+            "masked": cnp_info["masked"],
+            "valid_checksum": cnp_info["valid_checksum"],
+            "sex": cnp_info["sex"],
+            "birth_date": cnp_info["birth_date"],
+            "age": cnp_info["age"],
+        }
+        d["records"] = records
+        return d
+
+    def list_employees(
+        self,
+        search: str = "",
+        department: str = "",
+        service_unit: str = "",
+        track_slug: str = "",
+        state_filter: str = "",
+        duration_filter: str = "",
+        contract_status: str = "",
+    ) -> List[Dict[str, Any]]:
+        with self._lock:
+            emp_rows = self._conn.execute("SELECT * FROM employees ORDER BY service_unit ASC, full_name ASC").fetchall()
+            rec_all = self._conn.execute("SELECT * FROM compliance_records").fetchall()
+
+        by_emp: Dict[int, List[sqlite3.Row]] = {}
+        for rr in rec_all:
+            by_emp.setdefault(rr["employee_id"], []).append(rr)
+
+        q = search.strip().lower()
+        dur_num = int(duration_filter) if duration_filter.isdigit() else None
+        results: List[Dict[str, Any]] = []
+        for er in emp_rows:
+            emp = self._enrich_employee(er, by_emp.get(er["id"], []))
+            if department and emp["department"] != department:
+                continue
+            if service_unit and emp["service_unit"] != service_unit:
+                continue
+            if contract_status and emp["contract_status"] != contract_status:
+                continue
+            if q:
+                hay = " ".join([
+                    emp["full_name"], emp["service_unit"], emp["department"],
+                    emp["job_title"], emp["email"], emp["national_id"], emp["notes"],
+                ]).lower()
+                if q not in hay:
+                    continue
+            if track_slug:
+                rec = emp["records"].get(track_slug)
+                if state_filter or dur_num is not None:
+                    if not rec:
+                        if state_filter == "missing":
+                            results.append(emp)
+                        continue
+                    if state_filter and rec["state"] != state_filter:
+                        continue
+                    if dur_num is not None and rec.get("duration_months") != dur_num:
+                        continue
+                elif not rec:
+                    continue
+            elif state_filter or dur_num is not None:
+                recs = list(emp["records"].values())
+                if state_filter and not any(r["state"] == state_filter for r in recs):
+                    continue
+                if dur_num is not None and not any(r.get("duration_months") == dur_num for r in recs):
+                    continue
+
+            results.append(emp)
+        return results
+
+    def get_employee(self, emp_id: int) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            er = self._conn.execute("SELECT * FROM employees WHERE id = ?", (emp_id,)).fetchone()
+            if not er:
+                return None
+            recs = self._conn.execute("SELECT * FROM compliance_records WHERE employee_id = ?", (emp_id,)).fetchall()
+            return self._enrich_employee(er, recs)
+
+    def _upsert_employee_records(self, emp_id: int, records: Dict[str, Any]) -> None:
+        existing_slugs = {t["slug"] for t in self.list_tracks()}
+        for slug, rec in (records or {}).items():
+            if not isinstance(rec, dict):
+                continue
+            if slug not in existing_slugs:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO compliance_tracks (slug, label_en, label_ro, color) VALUES (?, ?, ?, ?)",
+                    (slug, slug.replace("_", " ").title(), slug.replace("_", " ").title(), "#059669"),
+                )
+            exam_date = parse_date(rec.get("exam_date"))
+            dur_raw = rec.get("duration_months")
+            dur = int(dur_raw) if str(dur_raw or "").isdigit() else None
+            valid_until = parse_date(rec.get("valid_until"))
+            if not valid_until and exam_date and dur:
+                valid_until = add_months(exam_date, dur)
+            cond = int(bool(rec.get("conditional", False)))
+            sched = parse_date(rec.get("scheduled_date"))
+            if not any([exam_date, dur, valid_until, sched, cond]):
+                self._conn.execute(
+                    "DELETE FROM compliance_records WHERE employee_id = ? AND track_slug = ?",
+                    (emp_id, slug),
+                )
+                continue
+            self._conn.execute(
+                """
+                INSERT INTO compliance_records (employee_id, track_slug, exam_date, duration_months, valid_until, conditional, scheduled_date)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                ON CONFLICT(employee_id, track_slug) DO UPDATE SET
+                    exam_date = excluded.exam_date,
+                    duration_months = excluded.duration_months,
+                    valid_until = excluded.valid_until,
+                    conditional = excluded.conditional,
+                    scheduled_date = excluded.scheduled_date
+                """,
+                (emp_id, slug, exam_date, dur, valid_until, cond, sched),
+            )
+
+    def create_employee(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        full_name = clean_whitespace(payload.get("full_name"))
+        if not full_name:
+            raise ValueError("Employee full_name is required.")
+        notes = clean_whitespace(payload.get("notes"))
+        inferred_status, inferred_susp = parse_contract_from_notes(notes)
+        contract_status = clean_whitespace(payload.get("contract_status")) or inferred_status
+        suspension_info = clean_whitespace(payload.get("suspension_info")) or inferred_susp
+        service_unit = clean_whitespace(payload.get("service_unit"))
+        now = time.time()
+
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO employees
+                (full_name, national_id, service_unit, department, job_title, email, phone, contract_status, suspension_info, notes, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    full_name,
+                    clean_whitespace(payload.get("national_id")),
+                    service_unit,
+                    clean_whitespace(payload.get("department")),
+                    clean_whitespace(payload.get("job_title")),
+                    clean_whitespace(payload.get("email")),
+                    clean_whitespace(payload.get("phone")),
+                    contract_status,
+                    suspension_info,
+                    notes,
+                    now,
+                    now,
+                ),
+            )
+            emp_id = cur.lastrowid
+            self._upsert_employee_records(emp_id, payload.get("records") or {})
+            if service_unit:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, '', '', ?)",
+                    (service_unit, now),
+                )
+            self._log("EMP_CREATE", f"Added employee {full_name} ({service_unit or 'Unassigned'}).")
+            self._conn.commit()
+        return self.get_employee(emp_id)  # type: ignore[return-value]
+
+    def update_employee(self, emp_id: int, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        existing = self.get_employee(emp_id)
+        if not existing:
+            return None
+        full_name = clean_whitespace(payload.get("full_name")) or existing["full_name"]
+        notes = clean_whitespace(payload.get("notes")) if "notes" in payload else existing["notes"]
+        inferred_status, inferred_susp = parse_contract_from_notes(notes)
+        contract_status = clean_whitespace(payload.get("contract_status")) or (inferred_status if "notes" in payload else existing["contract_status"])
+        suspension_info = clean_whitespace(payload.get("suspension_info")) if "suspension_info" in payload else inferred_susp
+        service_unit = clean_whitespace(payload.get("service_unit")) if "service_unit" in payload else existing["service_unit"]
+        now = time.time()
+
+        with self._lock:
+            self._conn.execute(
+                """
+                UPDATE employees SET
+                    full_name = ?, national_id = ?, service_unit = ?, department = ?,
+                    job_title = ?, email = ?, phone = ?, contract_status = ?,
+                    suspension_info = ?, notes = ?, updated_at = ?
+                WHERE id = ?
+                """,
+                (
+                    full_name,
+                    clean_whitespace(payload.get("national_id")) if "national_id" in payload else existing["national_id"],
+                    service_unit,
+                    clean_whitespace(payload.get("department")) if "department" in payload else existing["department"],
+                    clean_whitespace(payload.get("job_title")) if "job_title" in payload else existing["job_title"],
+                    clean_whitespace(payload.get("email")) if "email" in payload else existing["email"],
+                    clean_whitespace(payload.get("phone")) if "phone" in payload else existing["phone"],
+                    contract_status,
+                    suspension_info,
+                    notes,
+                    now,
+                    emp_id,
+                ),
+            )
+            if "records" in payload:
+                self._upsert_employee_records(emp_id, payload["records"] or {})
+            if service_unit:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, '', '', ?)",
+                    (service_unit, now),
+                )
+            self._log("EMP_UPDATE", f"Updated record for {full_name}.")
+            self._conn.commit()
+        return self.get_employee(emp_id)
+
+    def delete_employee(self, emp_id: int) -> bool:
+        with self._lock:
+            existing = self.get_employee(emp_id)
+            if not existing:
+                return False
+            self._conn.execute("DELETE FROM employees WHERE id = ?", (emp_id,))
+            self._log("EMP_DELETE", f"Removed employee {existing['full_name']}.")
+            self._conn.commit()
+            return True
+
+    # --- Batch Smart Import & Presets ---
+
+    def commit_import(
+        self,
+        tracks: List[Dict[str, Any]],
+        employees: List[Dict[str, Any]],
+        mode: str = "replace",
+        hygiene: Optional[Dict[str, Any]] = None,
+    ) -> Dict[str, Any]:
+        now = time.time()
+        inserted = 0
+        updated = 0
+        with self._lock:
+            if mode == "replace":
+                self._conn.execute("DELETE FROM campaign_items")
+                self._conn.execute("DELETE FROM campaigns")
+                self._conn.execute("DELETE FROM compliance_records")
+                self._conn.execute("DELETE FROM employees")
+                self._conn.execute("DELETE FROM compliance_tracks")
+
+            for idx, tr in enumerate(tracks):
+                slug = tr["slug"]
+                self._conn.execute(
+                    """
+                    INSERT INTO compliance_tracks (slug, label_en, label_ro, color, has_conditional, sort_order)
+                    VALUES (?, ?, ?, ?, ?, ?)
+                    ON CONFLICT(slug) DO UPDATE SET
+                        label_en = excluded.label_en,
+                        label_ro = excluded.label_ro,
+                        has_conditional = MAX(compliance_tracks.has_conditional, excluded.has_conditional)
+                    """,
+                    (slug, tr["label_en"], tr["label_ro"], tr.get("color", "#2563eb"), int(bool(tr.get("has_conditional", False))), idx + 1),
+                )
+
+            existing_by_cnp: Dict[str, int] = {}
+            existing_by_name_unit: Dict[Tuple[str, str], int] = {}
+            if mode == "merge":
+                for row in self._conn.execute("SELECT id, full_name, national_id, service_unit FROM employees").fetchall():
+                    if row["national_id"]:
+                        existing_by_cnp[row["national_id"]] = row["id"]
+                    existing_by_name_unit[(row["full_name"].lower(), row["service_unit"].lower())] = row["id"]
+
+            seen_units = set()
+            for emp in employees:
+                unit = emp.get("service_unit", "")
+                if unit:
+                    seen_units.add(unit)
+                match_id = None
+                if mode == "merge":
+                    if emp.get("national_id") and emp["national_id"] in existing_by_cnp:
+                        match_id = existing_by_cnp[emp["national_id"]]
+                    else:
+                        match_id = existing_by_name_unit.get((emp.get("full_name", "").lower(), unit.lower()))
+
+                if match_id:
+                    self._conn.execute(
+                        """
+                        UPDATE employees SET
+                            full_name = ?, national_id = ?, service_unit = ?, department = ?,
+                            job_title = ?, email = ?, phone = ?, contract_status = ?,
+                            suspension_info = ?, notes = ?, updated_at = ?
+                        WHERE id = ?
+                        """,
+                        (
+                            emp["full_name"], emp.get("national_id", ""), unit, emp.get("department", ""),
+                            emp.get("job_title", ""), emp.get("email", ""), emp.get("phone", ""),
+                            emp.get("contract_status", "active"), emp.get("suspension_info", ""),
+                            emp.get("notes", ""), now, match_id,
+                        ),
+                    )
+                    self._upsert_employee_records(match_id, emp.get("records") or {})
+                    updated += 1
+                else:
+                    cur = self._conn.execute(
+                        """
+                        INSERT INTO employees
+                        (full_name, national_id, service_unit, department, job_title, email, phone, contract_status, suspension_info, notes, created_at, updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            emp["full_name"], emp.get("national_id", ""), unit, emp.get("department", ""),
+                            emp.get("job_title", ""), emp.get("email", ""), emp.get("phone", ""),
+                            emp.get("contract_status", "active"), emp.get("suspension_info", ""),
+                            emp.get("notes", ""), now, now,
+                        ),
+                    )
+                    new_id = cur.lastrowid
+                    self._upsert_employee_records(new_id, emp.get("records") or {})
+                    inserted += 1
+
+            for unit in seen_units:
+                self._conn.execute(
+                    "INSERT OR IGNORE INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, '', '', ?)",
+                    (unit, now),
+                )
+
+            self._log(
+                "IMPORT_COMMIT",
+                f"Imported {inserted + updated} employee(s) ({mode} mode; {len(tracks)} track(s)).",
+                hygiene or {},
+            )
+            self._conn.commit()
+        return {"inserted": inserted, "updated": updated, "tracks": len(tracks)}
+
+    def list_presets(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT id, name, config_json, created_at FROM mapping_presets ORDER BY id DESC").fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["config"] = json.loads(d.pop("config_json"))
+                out.append(d)
+            return out
+
+    def save_preset(self, name: str, config: Dict[str, Any]) -> Dict[str, Any]:
+        clean_name = clean_whitespace(name)
+        if not clean_name:
+            raise ValueError("Preset name is required.")
+        now = time.time()
+        with self._lock:
+            self._conn.execute(
+                """
+                INSERT INTO mapping_presets (name, config_json, created_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(name) DO UPDATE SET config_json = excluded.config_json
+                """,
+                (clean_name, json.dumps(config, ensure_ascii=False), now),
+            )
+            row = self._conn.execute("SELECT id, name, config_json, created_at FROM mapping_presets WHERE name = ?", (clean_name,)).fetchone()
+            self._conn.commit()
+            d = dict(row)
+            d["config"] = json.loads(d.pop("config_json"))
+            return d
+
+    def delete_preset(self, preset_id: int) -> bool:
+        with self._lock:
+            cur = self._conn.execute("DELETE FROM mapping_presets WHERE id = ?", (preset_id,))
+            self._conn.commit()
+            return cur.rowcount > 0
+
+    # --- Scheduling Campaigns ---
+
+    def preview_campaign_matches(
+        self,
+        track_slug: str,
+        date_from: str,
+        date_to: str,
+        include_overdue: bool = True,
+        exclude_inactive: bool = True,
+        department: str = "",
+        service_unit: str = "",
+    ) -> List[Dict[str, Any]]:
+        employees = self.list_employees(department=department, service_unit=service_unit)
+        matched = []
+        for emp in employees:
+            if exclude_inactive and emp["contract_status"] != "active":
+                continue
+            rec = emp["records"].get(track_slug)
+            if not rec or not rec.get("valid_until"):
+                continue
+            v_date = rec["valid_until"]
+            if v_date > date_to:
+                continue
+            if not include_overdue and v_date < date_from:
+                continue
+            matched.append({"employee": emp, "record": rec})
+        matched.sort(key=lambda pair: (pair["record"].get("valid_until") or "9999-12-31", pair["employee"]["service_unit"].lower(), pair["employee"]["full_name"].lower()))
+        return matched
+
+    def list_campaigns(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM campaigns ORDER BY id DESC").fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["include_overdue"] = bool(d["include_overdue"])
+                d["exclude_inactive"] = bool(d["exclude_inactive"])
+                counts = self._conn.execute(
+                    """
+                    SELECT
+                        COUNT(*) AS total,
+                        SUM(CASE WHEN fa_status = 'fa_ok' THEN 1 ELSE 0 END) AS fa_ok_count,
+                        SUM(CASE WHEN applied_to_master = 1 THEN 1 ELSE 0 END) AS applied_count,
+                        SUM(CASE WHEN fa_status = 'fa_ok' AND applied_to_master = 0 THEN 1 ELSE 0 END) AS unapplied_fa_count
+                    FROM campaign_items WHERE campaign_id = ?
+                    """,
+                    (d["id"],),
+                ).fetchone()
+                d["counts"] = {k: int(counts[k] or 0) for k in counts.keys()}
+                out.append(d)
+            return out
+
+    def get_campaign(self, campaign_id: int) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            row = self._conn.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if not row:
+                return None
+            d = dict(row)
+            d["include_overdue"] = bool(d["include_overdue"])
+            d["exclude_inactive"] = bool(d["exclude_inactive"])
+            items_rows = self._conn.execute(
+                """
+                SELECT ci.*, e.full_name, e.service_unit, e.department, e.job_title, e.email, e.phone, e.contract_status
+                FROM campaign_items ci
+                JOIN employees e ON e.id = ci.employee_id
+                WHERE ci.campaign_id = ?
+                ORDER BY COALESCE(ci.snapshot_valid_until, '9999-12-31') ASC, e.service_unit ASC, e.full_name ASC
+                """,
+                (campaign_id,),
+            ).fetchall()
+            items = []
+            for ir in items_rows:
+                it = dict(ir)
+                it["applied_to_master"] = bool(it["applied_to_master"])
+                it["state"] = compliance_state(it.get("snapshot_valid_until"))
+                items.append(it)
+            d["items"] = items
+            return d
+
+    def create_campaign(self, payload: Dict[str, Any]) -> Dict[str, Any]:
+        name = clean_whitespace(payload.get("name"))
+        track_slug = clean_whitespace(payload.get("track_slug")) or "occupational_health"
+        date_from = parse_date(payload.get("date_from")) or date.today().replace(day=1).isoformat()
+        date_to = parse_date(payload.get("date_to"))
+        if not name or not date_to:
+            raise ValueError("Campaign name and end date are required.")
+        include_overdue = bool(payload.get("include_overdue", True))
+        exclude_inactive = bool(payload.get("exclude_inactive", True))
+        department = clean_whitespace(payload.get("department"))
+        service_unit = clean_whitespace(payload.get("service_unit"))
+
+        matches = self.preview_campaign_matches(
+            track_slug,
+            date_from,
+            date_to,
+            include_overdue=include_overdue,
+            exclude_inactive=exclude_inactive,
+            department=department,
+            service_unit=service_unit,
+        )
+        now = time.time()
+        with self._lock:
+            cur = self._conn.execute(
+                """
+                INSERT INTO campaigns (name, track_slug, date_from, date_to, include_overdue, exclude_inactive, status, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, 'active', ?)
+                """,
+                (name, track_slug, date_from, date_to, int(include_overdue), int(exclude_inactive), now),
+            )
+            cid = cur.lastrowid
+            for m in matches:
+                emp = m["employee"]
+                rec = m["record"]
+                self._conn.execute(
+                    """
+                    INSERT INTO campaign_items
+                    (campaign_id, employee_id, track_slug, snapshot_exam_date, snapshot_duration, snapshot_valid_until, scheduled_date, fa_status, fa_note, applied_to_master, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, '', 0, ?)
+                    """,
+                    (
+                        cid, emp["id"], track_slug, rec.get("exam_date"),
+                        rec.get("duration_months"), rec.get("valid_until"), rec.get("scheduled_date"),
+                        "to_notify" if rec.get("scheduled_date") else "pending", now,
+                    ),
+                )
+            self._log("CAMPAIGN_CREATE", f"Created campaign '{name}' with {len(matches)} employee(s).")
+            self._conn.commit()
+        return self.get_campaign(cid)  # type: ignore[return-value]
+
+    def delete_campaign(self, campaign_id: int) -> bool:
+        with self._lock:
+            row = self._conn.execute("SELECT name FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if not row:
+                return False
+            self._conn.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
+            self._log("CAMPAIGN_DELETE", f"Deleted campaign '{row['name']}'.")
+            self._conn.commit()
+            return True
+
+    def update_campaign_item(self, campaign_id: int, item_id: int, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        now = time.time()
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT * FROM campaign_items WHERE id = ? AND campaign_id = ?",
+                (item_id, campaign_id),
+            ).fetchone()
+            if not row:
+                return None
+            sched = parse_date(payload.get("scheduled_date")) if "scheduled_date" in payload else row["scheduled_date"]
+            fa_status = clean_whitespace(payload.get("fa_status")) if "fa_status" in payload else row["fa_status"]
+            fa_note = clean_whitespace(payload.get("fa_note")) if "fa_note" in payload else row["fa_note"]
+            self._conn.execute(
+                "UPDATE campaign_items SET scheduled_date = ?, fa_status = ?, fa_note = ?, updated_at = ? WHERE id = ?",
+                (sched, fa_status or "pending", fa_note, now, item_id),
+            )
+            # Also reflect scheduled date back into employee record while in-flight
+            if "scheduled_date" in payload and not row["applied_to_master"]:
+                self._conn.execute(
+                    "UPDATE compliance_records SET scheduled_date = ? WHERE employee_id = ? AND track_slug = ?",
+                    (sched, row["employee_id"], row["track_slug"]),
+                )
+            self._conn.commit()
+        return self.get_campaign(campaign_id)
+
+    def bulk_update_campaign_items(self, campaign_id: int, payload: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        now = time.time()
+        service_filter = clean_whitespace(payload.get("service_unit"))
+        has_sched = "scheduled_date" in payload and bool(clean_whitespace(payload.get("scheduled_date")))
+        has_fa = "fa_status" in payload and bool(clean_whitespace(payload.get("fa_status")))
+        sched_val = parse_date(payload.get("scheduled_date")) if has_sched else None
+        fa_val = clean_whitespace(payload.get("fa_status")) if has_fa else None
+
+        with self._lock:
+            camp = self._conn.execute("SELECT id FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if not camp:
+                return None
+            rows = self._conn.execute(
+                """
+                SELECT ci.id, ci.employee_id, ci.track_slug, ci.applied_to_master, e.service_unit
+                FROM campaign_items ci JOIN employees e ON e.id = ci.employee_id
+                WHERE ci.campaign_id = ?
+                """,
+                (campaign_id,),
+            ).fetchall()
+            updated_cnt = 0
+            for r in rows:
+                if service_filter and r["service_unit"] != service_filter:
+                    continue
+                if has_sched:
+                    self._conn.execute("UPDATE campaign_items SET scheduled_date = ?, updated_at = ? WHERE id = ?", (sched_val, now, r["id"]))
+                    if not r["applied_to_master"]:
+                        self._conn.execute(
+                            "UPDATE compliance_records SET scheduled_date = ? WHERE employee_id = ? AND track_slug = ?",
+                            (sched_val, r["employee_id"], r["track_slug"]),
+                        )
+                if has_fa:
+                    self._conn.execute("UPDATE campaign_items SET fa_status = ?, updated_at = ? WHERE id = ?", (fa_val, now, r["id"]))
+                updated_cnt += 1
+            self._log("CAMPAIGN_BULK", f"Bulk updated {updated_cnt} item(s) in campaign #{campaign_id}.")
+            self._conn.commit()
+        return self.get_campaign(campaign_id)
+
+    def apply_campaign_fa(self, campaign_id: int) -> Dict[str, Any]:
+        """Promote completed FA rows back into Master DB and recalculate Valid Until dates."""
+        now = time.time()
+        today_iso = date.today().isoformat()
+        with self._lock:
+            camp = self._conn.execute("SELECT * FROM campaigns WHERE id = ?", (campaign_id,)).fetchone()
+            if not camp:
+                raise ValueError("Campaign not found.")
+            ready = self._conn.execute(
+                "SELECT * FROM campaign_items WHERE campaign_id = ? AND fa_status = 'fa_ok' AND applied_to_master = 0",
+                (campaign_id,),
+            ).fetchall()
+            applied_count = 0
+            for item in ready:
+                rec = self._conn.execute(
+                    "SELECT * FROM compliance_records WHERE employee_id = ? AND track_slug = ?",
+                    (item["employee_id"], item["track_slug"]),
+                ).fetchone()
+                dur = (rec["duration_months"] if rec else None) or item["snapshot_duration"] or 12
+                new_exam = parse_date(item["scheduled_date"]) or today_iso
+                new_valid = add_months(new_exam, dur)
+                self._conn.execute(
+                    """
+                    INSERT INTO compliance_records (employee_id, track_slug, exam_date, duration_months, valid_until, conditional, scheduled_date)
+                    VALUES (?, ?, ?, ?, ?, ?, NULL)
+                    ON CONFLICT(employee_id, track_slug) DO UPDATE SET
+                        exam_date = excluded.exam_date,
+                        duration_months = excluded.duration_months,
+                        valid_until = excluded.valid_until,
+                        scheduled_date = NULL
+                    """,
+                    (item["employee_id"], item["track_slug"], new_exam, dur, new_valid, int(rec["conditional"]) if rec else 0),
+                )
+                self._conn.execute(
+                    "UPDATE campaign_items SET applied_to_master = 1, updated_at = ? WHERE id = ?",
+                    (now, item["id"]),
+                )
+                applied_count += 1
+
+            remaining = self._conn.execute(
+                "SELECT COUNT(*) FROM campaign_items WHERE campaign_id = ? AND applied_to_master = 0",
+                (campaign_id,),
+            ).fetchone()[0]
+            if applied_count > 0 and remaining == 0:
+                self._conn.execute("UPDATE campaigns SET status = 'completed' WHERE id = ?", (campaign_id,))
+            self._log(
+                "APPLY_FA_MASTER",
+                f"Applied {applied_count} completed FA checkup(s) from '{camp['name']}' to Master DB.",
+            )
+            self._conn.commit()
+        return {"applied_count": applied_count, "campaign": self.get_campaign(campaign_id)}
+
+    # --- Contacts, Audit & Dashboard ---
+
+    def list_contacts(self) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM service_contacts ORDER BY service_unit ASC").fetchall()
+            return [dict(r) for r in rows]
+
+    def get_contacts_map(self) -> Dict[str, Dict[str, str]]:
+        return {c["service_unit"]: c for c in self.list_contacts()}
+
+    def upsert_contacts(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+        now = time.time()
+        with self._lock:
+            for item in items:
+                unit = clean_whitespace(item.get("service_unit"))
+                if not unit:
+                    continue
+                self._conn.execute(
+                    """
+                    INSERT INTO service_contacts (service_unit, manager_name, manager_email, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(service_unit) DO UPDATE SET
+                        manager_name = excluded.manager_name,
+                        manager_email = excluded.manager_email,
+                        updated_at = excluded.updated_at
+                    """,
+                    (unit, clean_whitespace(item.get("manager_name")), clean_whitespace(item.get("manager_email")), now),
+                )
+            self._log("CONTACTS_UPDATE", f"Updated directory contacts for {len(items)} service unit(s).")
+            self._conn.commit()
+        return self.list_contacts()
+
+    def list_audit_log(self, limit: int = 50) -> List[Dict[str, Any]]:
+        with self._lock:
+            rows = self._conn.execute("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
+            out = []
+            for r in rows:
+                d = dict(r)
+                d["details"] = json.loads(d.pop("details_json") or "{}")
+                out.append(d)
+            return out
+
+    def get_dashboard(self) -> Dict[str, Any]:
+        tracks = self.list_tracks()
+        employees = self.list_employees()
+        campaigns = self.list_campaigns()
+        contacts = self.list_contacts()
+
+        active_emps = [e for e in employees if e["contract_status"] == "active"]
+        suspended_cnt = sum(1 for e in employees if e["contract_status"] == "suspended")
+        ended_cnt = sum(1 for e in employees if e["contract_status"] == "ended")
+
+        track_stats: List[Dict[str, Any]] = []
+        total_overdue = 0
+        total_due_30 = 0
+        total_due_60 = 0
+        total_valid = 0
+        urgent_items: List[Dict[str, Any]] = []
+
+        for tr in tracks:
+            slug = tr["slug"]
+            counts = {"overdue": 0, "due_30": 0, "due_60": 0, "valid": 0, "missing": 0, "conditional": 0, "enrolled": 0}
+            for emp in active_emps:
+                rec = emp["records"].get(slug)
+                if not rec:
+                    continue
+                counts["enrolled"] += 1
+                if rec.get("conditional"):
+                    counts["conditional"] += 1
+                st = rec.get("state", "missing")
+                counts[st] = counts.get(st, 0) + 1
+                if st in ("overdue", "due_30", "due_60"):
+                    urgent_items.append({
+                        "employee_id": emp["id"],
+                        "full_name": emp["full_name"],
+                        "service_unit": emp["service_unit"],
+                        "track_slug": slug,
+                        "track_label_en": tr["label_en"],
+                        "track_label_ro": tr["label_ro"],
+                        "duration_months": rec.get("duration_months"),
+                        "valid_until": rec.get("valid_until"),
+                        "scheduled_date": rec.get("scheduled_date"),
+                        "conditional": bool(rec.get("conditional")),
+                        "days_left": rec.get("days_left"),
+                        "state": st,
+                    })
+            total_overdue += counts["overdue"]
+            total_due_30 += counts["due_30"]
+            total_due_60 += counts["due_60"]
+            total_valid += counts["valid"]
+            track_stats.append({**tr, "counts": counts})
+
+        urgent_items.sort(key=lambda x: (x["days_left"] if x["days_left"] is not None else 9999))
+
+        # Per-service-unit heatmap across all active records
+        unit_buckets: Dict[str, Dict[str, Any]] = {}
+        for emp in employees:
+            u = emp["service_unit"] or "Unassigned"
+            b = unit_buckets.setdefault(
+                u,
+                {
+                    "service_unit": u,
+                    "department": emp["department"],
+                    "headcount": 0,
+                    "active": 0,
+                    "overdue": 0,
+                    "due_30": 0,
+                    "due_60": 0,
+                    "valid": 0,
+                    "short_cycle": 0,
+                },
+            )
+            b["headcount"] += 1
+            if emp["contract_status"] == "active":
+                b["active"] += 1
+                for rec in emp["records"].values():
+                    st = rec.get("state", "missing")
+                    if st in b:
+                        b[st] += 1
+                    if rec.get("duration_months") and rec["duration_months"] <= 6:
+                        b["short_cycle"] += 1
+
+        service_heatmap = sorted(
+            unit_buckets.values(),
+            key=lambda x: (-x["overdue"], -x["due_30"], x["service_unit"].lower()),
+        )
+
+        departments = sorted({e["department"] for e in employees if e["department"]})
+        service_units = sorted({e["service_unit"] for e in employees if e["service_unit"]})
+
+        return {
+            "summary": {
+                "total_employees": len(employees),
+                "active_employees": len(active_emps),
+                "suspended_employees": suspended_cnt,
+                "ended_employees": ended_cnt,
+                "overdue_checks": total_overdue,
+                "due_30_checks": total_due_30,
+                "due_60_checks": total_due_60,
+                "valid_checks": total_valid,
+                "active_campaigns": sum(1 for c in campaigns if c["status"] == "active"),
+            },
+            "tracks": track_stats,
+            "service_heatmap": service_heatmap,
+            "urgent_items": urgent_items[:15],
+            "campaigns": campaigns,
+            "contacts": contacts,
+            "filters": {"departments": departments, "service_units": service_units},
+            "audit_recent": self.list_audit_log(limit=10),
+        }

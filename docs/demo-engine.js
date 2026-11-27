@@ -1,0 +1,807 @@
+/* Client-side fallback & GitHub Pages Static Demo engine:
+   - Full mirror of date/CNP parsing, synthetic 64-employee workforce, schema auto-mapper & data hygiene
+   - Client-side .xlsx / .zip / .eml export via XlsxLite (zero server upload) */
+
+(function () {
+    const STORAGE_KEY = 'wct_demo_workspace_v1';
+    const CNP_WEIGHTS = [2, 7, 9, 1, 4, 6, 3, 5, 8, 2, 7, 9];
+    const FA_LABELS = {
+        pending: ['Pending', 'De programat'],
+        to_notify: ['To Notify', 'De anunțat'],
+        to_send: ['To Send', 'De trimis'],
+        email_sent: ['Email Sent', 'Trimis email'],
+        in_progress: ['In Progress', 'Fișă în derulare'],
+        role_change: ['Role Change', 'Schimbare funcție'],
+        reschedule: ['Reschedule', 'De reprogramat'],
+        fa_ok: ['Completed (FA)', 'FA']
+    };
+
+    function cleanWs(v) { return v == null ? '' : String(v).replace(/\s+/g, ' ').trim(); }
+
+    function stripDiacritics(t) {
+        return cleanWs(t)
+            .replace(/[șş]/g, 's').replace(/[ȘŞ]/g, 'S')
+            .replace(/[țţ]/g, 't').replace(/[ȚŢ]/g, 'T')
+            .replace(/[ăĂ]/g, 'a').replace(/[âÂ]/g, 'a').replace(/[îÎ]/g, 'i')
+            .normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    }
+
+    function todayIso() {
+        const d = new Date();
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function shiftIso(days) {
+        const d = new Date();
+        d.setDate(d.getDate() + days);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+    }
+
+    function parseDate(val) {
+        if (val == null || typeof val === 'boolean') return null;
+        if (typeof val === 'number' && val >= 20000 && val <= 80000) {
+            const dt = new Date(Date.UTC(1899, 11, 30) + Math.round(val) * 86400000);
+            return dt.toISOString().slice(0, 10);
+        }
+        const s = cleanWs(val);
+        if (!s || /^(none|nan|nat|null|n\/a|-)$/i.test(s)) return null;
+        if (/^\d{5}(?:\.0+)?$/.test(s)) {
+            const serial = Math.round(Number(s));
+            if (serial >= 20000 && serial <= 80000) {
+                return new Date(Date.UTC(1899, 11, 30) + serial * 86400000).toISOString().slice(0, 10);
+            }
+        }
+        const head = s.split('T')[0].split(' ')[0];
+        let m = head.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
+        if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+        m = head.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
+        if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+        return null;
+    }
+
+    function addMonths(isoDate, months) {
+        const p = parseDate(isoDate);
+        if (!p || !months || months <= 0) return null;
+        const [y, m, d] = p.split('-').map(Number);
+        const total = (m - 1) + Number(months);
+        const ty = y + Math.floor(total / 12);
+        const tm = (total % 12) + 1;
+        const maxDay = new Date(ty, tm, 0).getDate();
+        return `${ty}-${String(tm).padStart(2, '0')}-${String(Math.min(d, maxDay)).padStart(2, '0')}`;
+    }
+
+    function daysUntil(isoDate) {
+        const p = parseDate(isoDate);
+        if (!p) return null;
+        const [y, m, d] = p.split('-').map(Number);
+        const target = new Date(y, m - 1, d);
+        const now = new Date();
+        const ref = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        return Math.round((target - ref) / 86400000);
+    }
+
+    function complianceState(validUntil) {
+        const delta = daysUntil(validUntil);
+        if (delta == null) return 'missing';
+        if (delta < 0) return 'overdue';
+        if (delta <= 30) return 'due_30';
+        if (delta <= 60) return 'due_60';
+        return 'valid';
+    }
+
+    function parseCnp(raw) {
+        const txt = String(raw ?? '').trim().replace(/\.0+$/, '');
+        const digits = txt.replace(/\D/g, '');
+        if (!digits) return { digits: '', masked: '', valid_checksum: false, sex: null, birth_date: null, age: null };
+        if (digits.length !== 13) return { digits, masked: digits.length > 4 ? `${digits.slice(0, 4)}•••••` : digits, valid_checksum: false, sex: null, birth_date: null, age: null };
+        let sum = 0;
+        for (let i = 0; i < 12; i++) sum += Number(digits[i]) * CNP_WEIGHTS[i];
+        const rem = sum % 11;
+        const ctrl = rem === 10 ? 1 : rem;
+        const valid = ctrl === Number(digits[12]);
+        const s = digits[0];
+        const cent = ({ '1': 1900, '2': 1900, '3': 1800, '4': 1800, '5': 2000, '6': 2000, '7': 1900, '8': 1900 })[s];
+        const sex = ['1', '3', '5', '7'].includes(s) ? 'M' : (['2', '4', '6', '8'].includes(s) ? 'F' : null);
+        let bd = null, age = null;
+        if (cent) {
+            const yy = cent + Number(digits.slice(1, 3));
+            const mm = Number(digits.slice(3, 5));
+            const dd = Number(digits.slice(5, 7));
+            const dt = new Date(yy, mm - 1, dd);
+            if (dt.getFullYear() === yy && dt.getMonth() === mm - 1 && dt.getDate() === dd) {
+                bd = `${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+                const now = new Date();
+                age = now.getFullYear() - yy - ((now.getMonth() + 1 < mm || (now.getMonth() + 1 === mm && now.getDate() < dd)) ? 1 : 0);
+            }
+        }
+        return { digits, masked: `${digits.slice(0, 7)}••••••`, valid_checksum: valid, sex, birth_date: bd, age };
+    }
+
+    function genCnp(sex, year, month, day, county, seq) {
+        const isM = String(sex).toUpperCase().startsWith('M');
+        const s = year >= 2000 ? (isM ? '5' : '6') : (isM ? '1' : '2');
+        const b12 = `${s}${String(year % 100).padStart(2, '0')}${String(month).padStart(2, '0')}${String(day).padStart(2, '0')}${String(county).padStart(2, '0')}${String(seq).padStart(3, '0')}`;
+        let sum = 0;
+        for (let i = 0; i < 12; i++) sum += Number(b12[i]) * CNP_WEIGHTS[i];
+        const rem = sum % 11;
+        return `${b12}${rem === 10 ? 1 : rem}`;
+    }
+
+    function parseContract(notes) {
+        const raw = cleanWs(notes);
+        if (!raw) return ['active', ''];
+        const norm = stripDiacritics(raw).toLowerCase();
+        if (/(contract incheiat|cim incheiat|incetat|terminated|resigned)/.test(norm)) return ['ended', raw];
+        if (/(suspendat|suspendare|\bcm\b|\bccc\b|concediu|parental|maternity|\bcfp\b|suspended)/.test(norm)) return ['suspended', raw];
+        return ['active', ''];
+    }
+
+    const UNIT_CATALOG = [
+        ['Electrical Maintenance', 'Technical Directorate', ['Electrical Technician', 'High-Voltage Specialist', 'Automation Engineer'], true],
+        ['Mechanical Systems', 'Technical Directorate', ['Mechanical Fitter', 'HVAC Technician', 'Diagnostics Engineer'], false],
+        ['Field Operations', 'Operations Directorate', ['Field Coordinator', 'Ground Equipment Operator', 'Operations Technician'], true],
+        ['Fleet Dispatch', 'Logistics & Fleet', ['Fleet Driver', 'Logistics Coordinator', 'Heavy Vehicle Operator'], true],
+        ['Quality Assurance', 'Safety & Quality', ['HSE Inspector', 'Quality Auditor', 'Compliance Specialist'], false],
+        ['IT Infrastructure', 'Corporate Services', ['Systems Administrator', 'Network Engineer', 'Helpdesk Analyst'], false],
+        ['HR & Legal', 'Corporate Services', ['HR Specialist', 'Payroll Coordinator', 'Legal Advisor'], false]
+    ];
+    const M_FIRST = ['Andrei', 'Vlad', 'Mihai', 'Alexandru', 'Radu', 'Stefan', 'Cristian', 'Bogdan', 'Daniel', 'Matei', 'Tudor', 'Gabriel', 'Sorin', 'Florin', 'Robert', 'Darius'];
+    const F_FIRST = ['Elena', 'Ioana', 'Maria', 'Ana', 'Alexandra', 'Cristina', 'Andreea', 'Diana', 'Raluca', 'Bianca', 'Laura', 'Simona', 'Monica', 'Teodora', 'Irina', 'Carmen'];
+    const LAST = ['Popescu', 'Ionescu', 'Marinescu', 'Dumitrescu', 'Stoica', 'Stan', 'Gheorghe', 'Rusu', 'Matei', 'Dinu', 'Munteanu', 'Barbu', 'Tudor', 'Neagu', 'Preda', 'Voicu', 'Dragomir', 'Nistor', 'Sandu', 'Enache', 'Lupu', 'Comsa', 'Badea', 'Iliescu'];
+
+    function createSeedState() {
+        const deltas = [
+            -42, -28, -19, -12, -7, -3,
+            2, 5, 8, 11, 14, 17, 20, 22, 25, 27, 29,
+            33, 36, 40, 43, 47, 50, 53, 56, 58, 59, 44, 52
+        ];
+        while (deltas.length < 64) deltas.push(72 + ((deltas.length - 29) * 8) % 240);
+
+        const tracks = [
+            { slug: 'occupational_health', label_en: 'Occupational Health', label_ro: 'Medicina Muncii', color: '#2563eb', has_conditional: true },
+            { slug: 'traffic_safety', label_en: 'Traffic Safety', label_ro: 'Siguranța Circulației', color: '#7c3aed', has_conditional: false }
+        ];
+        const employees = [];
+        const usedNames = new Set();
+
+        for (let i = 0; i < 64; i++) {
+            const [unit, dept, roles, hasTs] = UNIT_CATALOG[i % UNIT_CATALOG.length];
+            const isM = i % 2 === 0;
+            const fn = isM ? M_FIRST[Math.floor(i / 2) % M_FIRST.length] : F_FIRST[Math.floor(i / 2) % F_FIRST.length];
+            const ln = LAST[(i * 5 + Math.floor(i / 7)) % LAST.length];
+            let name = `${fn} ${ln}`;
+            if (usedNames.has(name)) name = `${name}-${i + 1}`;
+            usedNames.add(name);
+            const cnp = genCnp(isM ? 'M' : 'F', 1968 + (i * 3) % 34, (i % 12) + 1, (i % 27) + 1, 41, 100 + i);
+            let notes = '';
+            if (i === 18) notes = 'CM: 05.11.2026 - 12.12.2026 (concediu medical)';
+            else if (i === 33) notes = 'CCC: 01.09.2026 - 01.09.2027 (ingrijire copil)';
+            else if (i === 49) notes = 'Suspendare CIM: 10.10.2026 - 10.01.2027';
+            else if (i === 61) notes = 'Contract incheiat la 15.10.2026';
+            const [cst, sinfo] = parseContract(notes);
+
+            const delta = deltas[i];
+            const dur = i % 9 === 0 ? 3 : (i % 4 === 0 ? 6 : 12);
+            const exam = shiftIso(delta - Math.round(dur * 30.4));
+            const valid = addMonths(exam, dur) || shiftIso(delta);
+            const records = {
+                occupational_health: {
+                    track_slug: 'occupational_health',
+                    exam_date: exam,
+                    duration_months: dur,
+                    valid_until: valid,
+                    conditional: i % 8 === 1,
+                    scheduled_date: (delta >= -15 && delta <= 25) ? shiftIso(4 + (i % 9)) : null
+                }
+            };
+            if (hasTs || i % 5 === 0) {
+                const td = i % 3 !== 0 ? delta + 22 : delta - 9;
+                const tdur = i % 6 === 0 ? 6 : 12;
+                const texam = shiftIso(td - Math.round(tdur * 30.4));
+                records.traffic_safety = {
+                    track_slug: 'traffic_safety',
+                    exam_date: texam,
+                    duration_months: tdur,
+                    valid_until: addMonths(texam, tdur) || shiftIso(td),
+                    conditional: false,
+                    scheduled_date: td <= 14 ? shiftIso(7) : null
+                };
+            }
+            employees.push({
+                id: i + 1,
+                full_name: name,
+                national_id: cnp,
+                service_unit: unit,
+                department: dept,
+                job_title: roles[Math.floor(i / UNIT_CATALOG.length) % roles.length],
+                email: `${fn.toLowerCase()}.${ln.toLowerCase()}.${i + 1}@example.com`,
+                phone: `+40 700 ${String(100 + i).padStart(3, '0')} ${String((i * 17) % 900 + 100)}`,
+                notes,
+                contract_status: cst,
+                suspension_info: sinfo,
+                records
+            });
+        }
+
+        const winStart = todayIso().slice(0, 7) + '-01';
+        const winEnd = shiftIso(62);
+        const faCycle = ['fa_ok', 'email_sent', 'in_progress', 'to_notify', 'pending', 'reschedule'];
+        const items = [];
+        let ci = 0;
+        for (const e of employees) {
+            if (e.contract_status !== 'active') continue;
+            const rec = e.records.occupational_health;
+            if (rec.valid_until <= winEnd) {
+                const st = faCycle[ci % faCycle.length];
+                items.push({
+                    id: ci + 1,
+                    employee_id: e.id,
+                    track_slug: 'occupational_health',
+                    snapshot_exam_date: rec.exam_date,
+                    snapshot_duration: rec.duration_months,
+                    snapshot_valid_until: rec.valid_until,
+                    scheduled_date: rec.scheduled_date || shiftIso(5 + (ci % 10)),
+                    fa_status: st,
+                    fa_note: st === 'fa_ok' ? 'Checked ok' : '',
+                    applied_to_master: false
+                });
+                ci += 1;
+            }
+        }
+
+        const contacts = UNIT_CATALOG.map(([unit]) => ({
+            service_unit: unit,
+            manager_name: `${unit.split(' ')[0]} Unit Lead`,
+            manager_email: `${unit.toLowerCase().replace(/ /g, '.').replace(/&/g, 'and')}.lead@example.com`
+        }));
+
+        return {
+            tracks,
+            employees,
+            campaigns: [{
+                id: 1,
+                name: `Bi-Monthly Medical Cycle (${winStart.slice(0, 7)} -> ${winEnd.slice(0, 7)})`,
+                track_slug: 'occupational_health',
+                date_from: winStart,
+                date_to: winEnd,
+                include_overdue: true,
+                exclude_inactive: true,
+                status: 'active',
+                items
+            }],
+            contacts,
+            presets: [],
+            audit: [{ id: 1, ts: Date.now() / 1000, action: 'SEED_DEMO', summary: 'Initialized 64 synthetic employees in Static Browser Demo.' }],
+            nextEmpId: 65,
+            nextCampId: 2,
+            nextItemId: ci + 1
+        };
+    }
+
+    let memState = null;
+    function loadState() {
+        if (memState) return memState;
+        try {
+            const raw = localStorage.getItem(STORAGE_KEY);
+            if (raw) { memState = JSON.parse(raw); return memState; }
+        } catch { /* ignore */ }
+        memState = createSeedState();
+        saveState();
+        return memState;
+    }
+    function saveState() {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(memState)); } catch { /* ignore */ }
+    }
+
+    function enrichEmp(e) {
+        const recs = {};
+        for (const [k, r] of Object.entries(e.records || {})) {
+            recs[k] = { ...r, state: complianceState(r.valid_until), days_left: daysUntil(r.valid_until) };
+        }
+        return { ...e, cnp_info: parseCnp(e.national_id), records: recs };
+    }
+
+    // Schema auto-mapper & CSV parser for Static Browser Demo
+    function parseCsvMatrix(text) {
+        const first = text.slice(0, 3000);
+        const delim = ((first.match(/;/g) || []).length > (first.match(/,/g) || []).length) ? ';' : ((first.match(/\t/g) || []).length > (first.match(/,/g) || []).length ? '\t' : ',');
+        const rows = [];
+        let cur = '', row = [], inQ = false;
+        for (let i = 0; i < text.length; i++) {
+            const ch = text[i];
+            if (inQ) {
+                if (ch === '"' && text[i + 1] === '"') { cur += '"'; i++; }
+                else if (ch === '"') inQ = false;
+                else cur += ch;
+            } else {
+                if (ch === '"') inQ = true;
+                else if (ch === delim) { row.push(cur); cur = ''; }
+                else if (ch === '\n' || ch === '\r') {
+                    if (ch === '\r' && text[i + 1] === '\n') i++;
+                    row.push(cur); rows.push(row); row = []; cur = '';
+                } else cur += ch;
+            }
+        }
+        if (cur || row.length) { row.push(cur); rows.push(row); }
+        return rows.filter(r => r.some(c => cleanWs(c)));
+    }
+
+    function detectSchemaClient(headers, rows) {
+        const tracksMap = {};
+        const usedId = new Set();
+        let curTrack = null;
+        const columns = headers.map((hdr, idx) => {
+            const norm = stripDiacritics(hdr).toLowerCase();
+            const samples = rows.slice(0, 20).map(r => r[idx]).filter(v => cleanWs(v));
+            let target = 'ignore', slug = '', conf = 'unmapped';
+
+            const idMap = [
+                ['ignore', ['nr crt', 'nr.', 'nrcrt', 'no.', 'row #']],
+                ['full_name', ['nume si prenume', 'nume prenume', 'full name', 'employee name', 'nume', 'salariat', 'angajat', 'employee']],
+                ['service_unit', ['compartiment', 'serviciu', 'service unit', 'service', 'team', 'unit']],
+                ['department', ['departament', 'department', 'directie', 'division', 'directorate']],
+                ['job_title', ['functie', 'job title', 'role', 'position', 'post', 'job']],
+                ['national_id', ['cnp', 'national id', 'ssn']],
+                ['email', ['e-mail', 'email', 'mail']],
+                ['phone', ['telefon', 'tel.', 'tel', 'phone', 'mobile']],
+                ['notes', ['observatii', 'remarks', 'notes', 'note', 'comentarii']]
+            ];
+            if (/\b(aptitudine|medicina muncii|occupational|medical|health)\b/.test(norm)) {
+                slug = 'occupational_health'; curTrack = slug;
+                tracksMap[slug] = { slug, label_en: 'Occupational Health', label_ro: 'Medicina Muncii', color: '#2563eb', has_conditional: true };
+                target = `track.${slug}.exam_date`; conf = 'high';
+            } else if (/\b(siguranta|traffic|transport|fleet)\b/.test(norm)) {
+                slug = 'traffic_safety'; curTrack = slug;
+                tracksMap[slug] = { slug, label_en: 'Traffic Safety', label_ro: 'Siguranța Circulației', color: '#7c3aed', has_conditional: false };
+                target = `track.${slug}.exam_date`; conf = 'high';
+            } else {
+                for (const [f, terms] of idMap) {
+                    if (terms.some(t => norm === t || norm.includes(t)) && (f === 'ignore' || !usedId.has(f))) {
+                        target = f; conf = 'high'; if (f !== 'ignore') usedId.add(f); break;
+                    }
+                }
+                if (conf === 'unmapped') {
+                    const tSlug = curTrack || 'compliance';
+                    if (/\b(durata|duration|luni|months|period)\b/.test(norm)) {
+                        slug = tSlug; target = `track.${slug}.duration_months`; conf = 'high';
+                    } else if (/\b(valid|expir|due|valabil)\b/.test(norm)) {
+                        slug = tSlug; target = `track.${slug}.valid_until`; conf = 'high';
+                    } else if (/\b(cond|conditionat|conditional)\b/.test(norm)) {
+                        slug = tSlug; target = `track.${slug}.conditional`; conf = 'high';
+                    } else if (/\b(programare|scheduled|appointment)\b/.test(norm)) {
+                        slug = tSlug; target = `track.${slug}.scheduled_date`; conf = 'high';
+                    } else if (/\b(ssm|psi|iscir|cert|certificate|safety|security)\b/.test(norm)) {
+                        slug = norm.replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'compliance';
+                        curTrack = slug;
+                        tracksMap[slug] = { slug, label_en: cleanWs(hdr), label_ro: cleanWs(hdr), color: '#059669', has_conditional: false };
+                        target = `track.${slug}.exam_date`; conf = 'high';
+                    } else if (samples.length) {
+                        if (!usedId.has('email') && samples.filter(v => String(v).includes('@')).length >= samples.length / 2) {
+                            target = 'email'; conf = 'sniffed'; usedId.add('email');
+                        } else if (!usedId.has('national_id') && samples.filter(v => String(v).replace(/\D/g, '').length === 13).length >= samples.length / 2) {
+                            target = 'national_id'; conf = 'sniffed'; usedId.add('national_id');
+                        } else if (samples.filter(v => parseDate(v) != null).length >= samples.length / 2) {
+                            slug = curTrack || 'compliance'; target = `track.${slug}.valid_until`; conf = 'sniffed';
+                        }
+                    }
+                    if (slug && !tracksMap[slug]) {
+                        tracksMap[slug] = { slug, label_en: slug === 'compliance' ? 'Compliance Check' : slug, label_ro: slug === 'compliance' ? 'Verificare Conformitate' : slug, color: '#059669', has_conditional: false };
+                    }
+                }
+            }
+            return { index: idx, header: hdr, samples: [...new Set(samples.map(cleanWs))].slice(0, 3), target_field: target, track_slug: slug, confidence: conf };
+        });
+        const detected_tracks = Object.keys(tracksMap).length ? Object.values(tracksMap) : [{ slug: 'compliance', label_en: 'Compliance Check', label_ro: 'Verificare Conformitate', color: '#059669', has_conditional: false }];
+        const cleaned = applyMappingClient(headers, rows, { columns, tracks: detected_tracks });
+        return { columns, detected_tracks, hygiene: cleaned.hygiene };
+    }
+
+    function applyMappingClient(headers, rows, spec) {
+        const cols = spec.columns || [];
+        const tracksMap = {};
+        (spec.tracks || []).forEach(t => { tracksMap[t.slug] = { ...t }; });
+        let wsFixes = 0, datesParsed = 0, validCnps = 0;
+        const emps = [];
+        for (const r of rows) {
+            const emp = { full_name: '', national_id: '', service_unit: '', department: '', job_title: '', email: '', phone: '', notes: '', records: {} };
+            for (const c of cols) {
+                const raw = r[c.index];
+                const t = c.target_field || 'ignore';
+                if (t === 'ignore' || raw == null) continue;
+                if (!t.startsWith('track.')) {
+                    const str = String(raw);
+                    const cl = cleanWs(str);
+                    if (str && str !== cl) wsFixes += 1;
+                    if (t === 'national_id') {
+                        const cp = parseCnp(raw); emp.national_id = cp.digits || cl; if (cp.valid_checksum) validCnps += 1;
+                    } else if (t in emp) emp[t] = cl;
+                } else {
+                    const [, slug, attr] = t.split('.');
+                    if (!tracksMap[slug]) tracksMap[slug] = { slug, label_en: slug, label_ro: slug, color: '#059669', has_conditional: false };
+                    const rec = emp.records[slug] || (emp.records[slug] = { track_slug: slug, exam_date: null, duration_months: null, valid_until: null, conditional: false, scheduled_date: null });
+                    if (['exam_date', 'valid_until', 'scheduled_date'].includes(attr)) {
+                        const d = parseDate(raw); if (d) { rec[attr] = d; datesParsed += 1; }
+                    } else if (attr === 'duration_months') {
+                        const n = parseInt(String(raw), 10); if (n >= 1 && n <= 120) rec.duration_months = n;
+                    } else if (attr === 'conditional') {
+                        rec.conditional = /^(da|yes|true|1|y)$/i.test(cleanWs(raw));
+                    }
+                }
+            }
+            if (!emp.full_name && !emp.national_id) continue;
+            const [cst, si] = parseContract(emp.notes);
+            emp.contract_status = cst; emp.suspension_info = si;
+            for (const rec of Object.values(emp.records)) {
+                if (!rec.valid_until && rec.exam_date && rec.duration_months) rec.valid_until = addMonths(rec.exam_date, rec.duration_months);
+            }
+            emps.push(emp);
+        }
+        return { tracks: Object.values(tracksMap), employees: emps, hygiene: { total_rows: rows.length, imported_rows: emps.length, whitespace_fixes: wsFixes, duplicate_units_merged: 0, dates_parsed: datesParsed, valid_cnps: validCnps, invalid_cnps: 0, inferred_suspended: 0, inferred_ended: 0 } };
+    }
+
+    function cleanFileName(s) { return cleanWs(s).replace(/[\\/?*\[\]:"<>|]/g, '').replace(/\s+/g, '_').replace(/^_|_$/g, '') || 'Service_Unit'; }
+    function formatFa(st, note, lang) { const pair = FA_LABELS[st] || ['Pending', 'De programat']; const base = lang === 'ro' ? pair[1] : pair[0]; return note ? `${base} — ${note}` : base; }
+
+    function makeSignoffRows(items, trackMeta, lang) {
+        const tLbl = lang === 'ro' ? (trackMeta.slug === 'occupational_health' ? 'Aptitudine' : trackMeta.label_ro) : trackMeta.label_en;
+        const hdr = lang === 'ro'
+            ? ['Nr crt', 'Nume', 'Compartiment', tLbl, 'Durata', 'Valid', 'Programare', 'Semnătură salariat', 'Semnătură șef serviciu']
+            : ['No.', 'Employee Name', 'Service / Unit', tLbl, 'Duration (mo)', 'Valid Until', 'Scheduled Date', 'Employee Signature', 'Unit Manager Signature'];
+        const rows = [hdr];
+        const styles = [[]];
+        items.forEach((it, idx) => {
+            rows.push([idx + 1, it.full_name, it.service_unit, it.snapshot_exam_date || '', it.snapshot_duration || '', it.snapshot_valid_until || '', it.scheduled_date || '', '', '']);
+            const st = complianceState(it.snapshot_valid_until);
+            styles.push({ 5: st === 'overdue' ? 3 : (st === 'due_30' ? 4 : 0) });
+        });
+        return { rows, styles };
+    }
+
+    window.WctDemoEngine = {
+        parseCnp, addMonths, parseDate, cleanFileName, formatFa,
+        getDashboard() {
+            const st = loadState();
+            const emps = st.employees.map(enrichEmp);
+            const active = emps.filter(e => e.contract_status === 'active');
+            const tracks = st.tracks.map(tr => {
+                const c = { overdue: 0, due_30: 0, due_60: 0, valid: 0, missing: 0, conditional: 0, enrolled: 0 };
+                active.forEach(e => {
+                    const r = e.records[tr.slug]; if (!r) return;
+                    c.enrolled++; if (r.conditional) c.conditional++; c[r.state] = (c[r.state] || 0) + 1;
+                });
+                return { ...tr, counts: c };
+            });
+            const urgent = [];
+            tracks.forEach(tr => active.forEach(e => {
+                const r = e.records[tr.slug];
+                if (r && ['overdue', 'due_30', 'due_60'].includes(r.state)) {
+                    urgent.push({ employee_id: e.id, full_name: e.full_name, service_unit: e.service_unit, track_slug: tr.slug, track_label_en: tr.label_en, track_label_ro: tr.label_ro, duration_months: r.duration_months, valid_until: r.valid_until, scheduled_date: r.scheduled_date, conditional: r.conditional, days_left: r.days_left, state: r.state });
+                }
+            }));
+            urgent.sort((a, b) => (a.days_left ?? 9999) - (b.days_left ?? 9999));
+
+            const units = {};
+            emps.forEach(e => {
+                const u = e.service_unit || 'Unassigned';
+                const b = units[u] || (units[u] = { service_unit: u, department: e.department, headcount: 0, active: 0, overdue: 0, due_30: 0, due_60: 0, valid: 0, short_cycle: 0 });
+                b.headcount++;
+                if (e.contract_status === 'active') {
+                    b.active++;
+                    Object.values(e.records).forEach(r => { if (b[r.state] != null) b[r.state]++; if (r.duration_months && r.duration_months <= 6) b.short_cycle++; });
+                }
+            });
+            return {
+                summary: {
+                    total_employees: emps.length,
+                    active_employees: active.length,
+                    suspended_employees: emps.filter(e => e.contract_status === 'suspended').length,
+                    ended_employees: emps.filter(e => e.contract_status === 'ended').length,
+                    overdue_checks: tracks.reduce((a, t) => a + t.counts.overdue, 0),
+                    due_30_checks: tracks.reduce((a, t) => a + t.counts.due_30, 0),
+                    due_60_checks: tracks.reduce((a, t) => a + t.counts.due_60, 0),
+                    valid_checks: tracks.reduce((a, t) => a + t.counts.valid, 0),
+                    active_campaigns: st.campaigns.filter(c => c.status === 'active').length
+                },
+                tracks,
+                service_heatmap: Object.values(units).sort((a, b) => b.overdue - a.overdue || b.due_30 - a.due_30),
+                urgent_items: urgent.slice(0, 15),
+                campaigns: st.campaigns.map(c => ({ ...c, counts: { total: c.items.length, fa_ok_count: c.items.filter(x => x.fa_status === 'fa_ok').length, unapplied_fa_count: c.items.filter(x => x.fa_status === 'fa_ok' && !x.applied_to_master).length } })),
+                contacts: st.contacts,
+                filters: { departments: [...new Set(emps.map(e => e.department).filter(Boolean))].sort(), service_units: [...new Set(emps.map(e => e.service_unit).filter(Boolean))].sort() },
+                audit_recent: st.audit.slice(0, 20)
+            };
+        },
+        listEmployees(f = {}) {
+            const q = (f.search || '').trim().toLowerCase();
+            return loadState().employees.map(enrichEmp).filter(e => {
+                if (f.department && e.department !== f.department) return false;
+                if (f.service_unit && e.service_unit !== f.service_unit) return false;
+                if (f.contract_status && e.contract_status !== f.contract_status) return false;
+                if (q && !`${e.full_name} ${e.service_unit} ${e.department} ${e.job_title} ${e.email} ${e.notes}`.toLowerCase().includes(q)) return false;
+                if (f.track) {
+                    const r = e.records[f.track];
+                    if (!r) return f.state === 'missing';
+                    if (f.state && r.state !== f.state) return false;
+                    if (f.duration && String(r.duration_months) !== String(f.duration)) return false;
+                } else if (f.state || f.duration) {
+                    const recs = Object.values(e.records);
+                    if (f.state && !recs.some(r => r.state === f.state)) return false;
+                    if (f.duration && !recs.some(r => String(r.duration_months) === String(f.duration))) return false;
+                }
+                return true;
+            });
+        },
+        saveEmployee(id, payload) {
+            const st = loadState();
+            const [cst, si] = parseContract(payload.notes);
+            const recObj = {};
+            for (const [k, r] of Object.entries(payload.records || {})) {
+                const dur = parseInt(r.duration_months, 10) || null;
+                const ex = parseDate(r.exam_date);
+                const val = parseDate(r.valid_until) || (ex && dur ? addMonths(ex, dur) : null);
+                if (ex || dur || val || r.scheduled_date || r.conditional) recObj[k] = { track_slug: k, exam_date: ex, duration_months: dur, valid_until: val, conditional: !!r.conditional, scheduled_date: parseDate(r.scheduled_date) };
+            }
+            if (id) {
+                const idx = st.employees.findIndex(x => x.id === Number(id));
+                if (idx >= 0) st.employees[idx] = { ...st.employees[idx], ...payload, contract_status: payload.contract_status || cst, suspension_info: si, records: recObj };
+            } else {
+                st.employees.push({ id: st.nextEmpId++, ...payload, contract_status: payload.contract_status || cst, suspension_info: si, records: recObj });
+                st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'EMP_CREATE', summary: `Added employee ${payload.full_name}.` });
+            }
+            saveState();
+        },
+        deleteEmployee(id) {
+            const st = loadState();
+            st.employees = st.employees.filter(e => e.id !== Number(id));
+            saveState();
+        },
+        getCampaign(id) {
+            const st = loadState();
+            const c = st.campaigns.find(x => x.id === Number(id));
+            if (!c) return null;
+            const byId = new Map(st.employees.map(e => [e.id, e]));
+            return {
+                ...c,
+                items: c.items.map(it => {
+                    const e = byId.get(it.employee_id) || {};
+                    return { ...it, full_name: e.full_name || '', service_unit: e.service_unit || '', department: e.department || '', state: complianceState(it.snapshot_valid_until) };
+                }).filter(it => it.full_name)
+            };
+        },
+        previewCampaign(p) {
+            const st = loadState();
+            const m = st.employees.filter(e => {
+                if (p.exclude_inactive && e.contract_status !== 'active') return false;
+                const r = e.records[p.track_slug];
+                if (!r || !r.valid_until || r.valid_until > p.date_to) return false;
+                if (!p.include_overdue && r.valid_until < p.date_from) return false;
+                return true;
+            });
+            return { count: m.length };
+        },
+        createCampaign(p) {
+            const st = loadState();
+            const matches = st.employees.filter(e => {
+                if (p.exclude_inactive && e.contract_status !== 'active') return false;
+                const r = e.records[p.track_slug];
+                if (!r || !r.valid_until || r.valid_until > p.date_to) return false;
+                if (!p.include_overdue && r.valid_until < p.date_from) return false;
+                return true;
+            });
+            const items = matches.map(e => {
+                const r = e.records[p.track_slug];
+                return { id: st.nextItemId++, employee_id: e.id, track_slug: p.track_slug, snapshot_exam_date: r.exam_date, snapshot_duration: r.duration_months, snapshot_valid_until: r.valid_until, scheduled_date: r.scheduled_date, fa_status: r.scheduled_date ? 'to_notify' : 'pending', fa_note: '', applied_to_master: false };
+            });
+            const camp = { id: st.nextCampId++, name: p.name, track_slug: p.track_slug, date_from: p.date_from, date_to: p.date_to, include_overdue: p.include_overdue, exclude_inactive: p.exclude_inactive, status: 'active', items };
+            st.campaigns.unshift(camp);
+            st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'CAMPAIGN_CREATE', summary: `Created cycle '${p.name}' (${items.length} staff).` });
+            saveState();
+            return this.getCampaign(camp.id);
+        },
+        deleteCampaign(id) {
+            const st = loadState();
+            st.campaigns = st.campaigns.filter(c => c.id !== Number(id));
+            saveState();
+        },
+        updateCampaignItem(cid, iid, p) {
+            const st = loadState();
+            const c = st.campaigns.find(x => x.id === Number(cid));
+            const it = c?.items.find(x => x.id === Number(iid));
+            if (it) {
+                if ('scheduled_date' in p) it.scheduled_date = p.scheduled_date || null;
+                if ('fa_status' in p) it.fa_status = p.fa_status;
+                if ('fa_note' in p) it.fa_note = p.fa_note;
+                saveState();
+            }
+            return this.getCampaign(cid);
+        },
+        bulkUpdateCampaign(cid, p) {
+            const st = loadState();
+            const c = st.campaigns.find(x => x.id === Number(cid));
+            const byId = new Map(st.employees.map(e => [e.id, e]));
+            if (c) {
+                c.items.forEach(it => {
+                    const emp = byId.get(it.employee_id);
+                    if (p.service_unit && emp?.service_unit !== p.service_unit) return;
+                    if (p.scheduled_date) it.scheduled_date = p.scheduled_date;
+                    if (p.fa_status) it.fa_status = p.fa_status;
+                });
+                saveState();
+            }
+            return this.getCampaign(cid);
+        },
+        applyCampaignFa(cid) {
+            const st = loadState();
+            const c = st.campaigns.find(x => x.id === Number(cid));
+            let applied = 0;
+            c?.items.forEach(it => {
+                if (it.fa_status === 'fa_ok' && !it.applied_to_master) {
+                    const emp = st.employees.find(e => e.id === it.employee_id);
+                    if (emp) {
+                        const r = emp.records[it.track_slug] || (emp.records[it.track_slug] = { track_slug: it.track_slug });
+                        const dur = r.duration_months || it.snapshot_duration || 12;
+                        const nex = it.scheduled_date || todayIso();
+                        r.exam_date = nex;
+                        r.valid_until = addMonths(nex, dur);
+                        r.scheduled_date = null;
+                        it.applied_to_master = true;
+                        applied++;
+                    }
+                }
+            });
+            if (applied) {
+                st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'APPLY_FA_MASTER', summary: `Applied ${applied} completed FA record(s) to Master DB.` });
+                saveState();
+            }
+            return { applied_count: applied, campaign: this.getCampaign(cid) };
+        },
+        async previewImport({ filename, arrayBuffer, sampleKind, sheetName }) {
+            let matrix = [], sheets = [], selected = '';
+            if (sampleKind === 'ro_master_xlsx') {
+                const bytes = this.buildSampleMasterBytes();
+                const parsed = await window.XlsxLite.readXlsx(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+                matrix = parsed.matrix; sheets = parsed.sheets; selected = parsed.selectedSheet;
+                filename = 'sample_master_workforce_17col.xlsx';
+            } else if (sampleKind === 'generic_certs_csv') {
+                matrix = parseCsvMatrix(this.buildSampleGenericCsv());
+                filename = 'sample_certifications.csv'; selected = filename;
+            } else {
+                const lower = filename.toLowerCase();
+                if (lower.endsWith('.xlsx') || lower.endsWith('.xlsm')) {
+                    const parsed = await window.XlsxLite.readXlsx(arrayBuffer, sheetName);
+                    matrix = parsed.matrix; sheets = parsed.sheets; selected = parsed.selectedSheet;
+                } else if (lower.endsWith('.json')) {
+                    const rawObj = JSON.parse(new TextDecoder().decode(new Uint8Array(arrayBuffer)));
+                    const arr = Array.isArray(rawObj) ? rawObj : (rawObj.employees || rawObj.rows || rawObj.data || []);
+                    const hdrs = arr.length ? Object.keys(arr[0]) : [];
+                    matrix = [hdrs, ...arr.map(o => hdrs.map(h => o[h]))];
+                    selected = filename;
+                } else if (lower.endsWith('.db') || lower.endsWith('.sqlite') || lower.endsWith('.sqlite3')) {
+                    throw new Error('.sqlite / .db binary files require the local Python backend (python app.py). Upload .xlsx, .csv, or .json in Browser Demo.');
+                } else {
+                    matrix = parseCsvMatrix(new TextDecoder().decode(new Uint8Array(arrayBuffer)));
+                    selected = filename;
+                }
+            }
+            const headers = (matrix[0] || []).map((h, i) => cleanWs(h) || `Column ${i + 1}`);
+            const rows = matrix.slice(1).filter(r => r.some(c => cleanWs(c)));
+            const detected = detectSchemaClient(headers, rows);
+            return { filename, sheets, selected_source: selected, headers, rows, row_count: rows.length, ...detected };
+        },
+        commitImport(rows, headers, mappingSpec, mode) {
+            const st = loadState();
+            const res = applyMappingClient(headers, rows, mappingSpec);
+            if (mode === 'replace') {
+                st.tracks = res.tracks;
+                st.employees = [];
+                st.campaigns = [];
+                st.nextEmpId = 1;
+            }
+            res.employees.forEach(e => {
+                e.id = st.nextEmpId++;
+                st.employees.push(e);
+            });
+            const units = [...new Set(st.employees.map(e => e.service_unit).filter(Boolean))];
+            units.forEach(u => {
+                if (!st.contacts.some(c => c.service_unit === u)) st.contacts.push({ service_unit: u, manager_name: `${u.split(' ')[0]} Lead`, manager_email: `${cleanFileName(u).toLowerCase()}@example.com` });
+            });
+            st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'IMPORT_COMMIT', summary: `Imported ${res.employees.length} rows cleanly in Browser Demo.` });
+            saveState();
+            return { result: { inserted: res.employees.length, tracks: res.tracks.length }, hygiene: res.hygiene };
+        },
+        buildSampleMasterBytes() {
+            const st = createSeedState();
+            const hdr = ['Nr crt', 'Nume', 'Compartiment', 'Aptitudine', 'Durata', 'Valid', 'Cond.', 'Programare', 'Cnp', 'Siguranta', 'Durata', 'Valid', 'Observatii', 'Functie', 'Departament', 'Mail', 'Tel.'];
+            const rows = [hdr];
+            st.employees.slice(0, 30).forEach((e, idx) => {
+                const mm = e.records.occupational_health || {};
+                const ts = e.records.traffic_safety || {};
+                rows.push([idx + 1, e.full_name, idx === 1 ? `  ${e.service_unit} ` : e.service_unit, mm.exam_date || '', mm.duration_months || '', mm.valid_until || '', mm.conditional ? 'Da' : 'Nu', mm.scheduled_date || '', e.national_id, ts.exam_date || '', ts.duration_months || '', ts.valid_until || '', e.notes, e.job_title, e.department, e.email, e.phone]);
+            });
+            return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows }]);
+        },
+        buildSampleGenericCsv() {
+            return [
+                'employee_name,service_unit,department,job_title,email,phone,security_cert,months,valid_until,notes',
+                `Clara Bennett,Cloud Platform,Engineering,SRE Lead,clara.bennett@example.com,+40 700 201 101,${shiftIso(-390)},12,${shiftIso(-25)},Renewal overdue`,
+                `Liam Carter,Cloud Platform,Engineering,DevOps Engineer,liam.carter@example.com,+40 700 201 102,${shiftIso(-350)},12,${shiftIso(15)},Scheduled next Tuesday`,
+                `Hugo Silva,Security Operations,InfoSec,SOC Analyst,hugo.silva@example.com,+40 700 201 104,${shiftIso(-175)},6,${shiftIso(5)},Exam booked`
+            ].join('\n');
+        },
+        exportCampaignBytes(cid, kind, lang) {
+            const st = loadState();
+            const camp = this.getCampaign(cid);
+            if (!camp) return null;
+            const tMeta = st.tracks.find(t => t.slug === camp.track_slug) || { slug: camp.track_slug, label_en: camp.track_slug, label_ro: camp.track_slug };
+            if (kind === 'tracker_xlsx') {
+                const tLbl = lang === 'ro' ? (tMeta.slug === 'occupational_health' ? 'Aptitudine' : tMeta.label_ro) : tMeta.label_en;
+                const hdr = lang === 'ro' ? ['Nr crt', 'Nume', 'Compartiment', tLbl, 'Durata', 'Valid', 'Programare', 'FA'] : ['No.', 'Employee Name', 'Service / Unit', tLbl, 'Duration (mo)', 'Valid Until', 'Scheduled Date', 'FA / Status'];
+                const rows = [hdr], styles = [[]];
+                camp.items.forEach((it, idx) => {
+                    rows.push([idx + 1, it.full_name, it.service_unit, it.snapshot_exam_date || '', it.snapshot_duration || '', it.snapshot_valid_until || '', it.scheduled_date || '', formatFa(it.fa_status, it.fa_note, lang)]);
+                    const stVal = complianceState(it.snapshot_valid_until);
+                    styles.push({ 5: stVal === 'overdue' ? 3 : (stVal === 'due_30' ? 4 : 0), 7: it.fa_status === 'fa_ok' ? 2 : 0 });
+                });
+                return { bytes: window.XlsxLite.writeXlsx([{ name: 'Tracker', rows, styles }]), filename: `scheduling_tracker_${cid}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+            }
+            const groups = {};
+            camp.items.forEach(it => { const u = it.service_unit || 'Unassigned'; (groups[u] || (groups[u] = [])).push(it); });
+            if (kind === 'signoff_multisheet') {
+                const sheets = [{ name: lang === 'ro' ? 'Centralizator' : 'Master_List', ...makeSignoffRows(camp.items, tMeta, lang) }];
+                Object.keys(groups).sort().forEach(u => sheets.push({ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }));
+                return { bytes: window.XlsxLite.writeXlsx(sheets), filename: `signoff_multisheet_${cid}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+            }
+            if (kind === 'split_zip') {
+                const files = Object.keys(groups).sort().map(u => ({ name: `${cleanFileName(u)}.xlsx`, data: window.XlsxLite.writeXlsx([{ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }]) }));
+                return { bytes: window.XlsxLite.buildZip(files), filename: `split_by_service_${cid}.zip`, mime: 'application/zip' };
+            }
+            if (kind === 'eml_zip') {
+                const previews = this.dispatchPreview(cid, lang);
+                const files = previews.map(p => {
+                    const msg = `From: compliance@example.com\r\nTo: ${p.manager_email}\r\nSubject: ${p.subject}\r\nX-Unsent: 1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${p.body}\r\n\r\n[Export Attachment via Split by Service .zip: ${p.attachment}]\r\n`;
+                    return { name: `${cleanFileName(p.service_unit)}.eml`, data: msg };
+                });
+                return { bytes: window.XlsxLite.buildZip(files), filename: `service_email_drafts_${cid}.zip`, mime: 'application/zip' };
+            }
+            return null;
+        },
+        exportMasterBytes(lang) {
+            const st = loadState();
+            const hdr = lang === 'ro'
+                ? ['Nr crt', 'Nume', 'Compartiment', 'Aptitudine', 'Durata', 'Valid', 'Cond.', 'Programare', 'Cnp', 'Siguranta', 'Durata', 'Valid', 'Observatii', 'Functie', 'Departament', 'Mail', 'Tel.']
+                : ['No.', 'Employee Name', 'Service Unit', 'Occupational Health', 'Duration (mo)', 'Valid Until', 'Conditional', 'Scheduled Date', 'National ID', 'Traffic Safety', 'Duration (mo)', 'Valid Until', 'Notes', 'Job Title', 'Division', 'Email', 'Phone'];
+            const rows = [hdr];
+            st.employees.forEach((e, idx) => {
+                const mm = e.records.occupational_health || {}, ts = e.records.traffic_safety || {};
+                rows.push([idx + 1, e.full_name, e.service_unit, mm.exam_date || '', mm.duration_months || '', mm.valid_until || '', mm.conditional ? 'Da' : 'Nu', mm.scheduled_date || '', e.national_id, ts.exam_date || '', ts.duration_months || '', ts.valid_until || '', e.notes, e.job_title, e.department, e.email, e.phone]);
+            });
+            return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows }]);
+        },
+        dispatchPreview(cid, lang) {
+            const camp = this.getCampaign(cid);
+            if (!camp) return [];
+            const st = loadState();
+            const tMeta = st.tracks.find(t => t.slug === camp.track_slug) || { label_en: camp.track_slug, label_ro: camp.track_slug };
+            const tLbl = lang === 'ro' ? (camp.track_slug === 'occupational_health' ? 'Aptitudine' : tMeta.label_ro) : tMeta.label_en;
+            const cMap = new Map(st.contacts.map(c => [c.service_unit, c]));
+            const groups = {};
+            camp.items.forEach(it => { const u = it.service_unit || 'Unassigned'; (groups[u] || (groups[u] = [])).push(it); });
+            return Object.keys(groups).sort().map(u => {
+                const grp = groups[u];
+                const ct = cMap.get(u) || {};
+                const subject = lang === 'ro' ? `[Conformitate] Programare ${tLbl} — ${u}` : `[Compliance] ${tLbl} Schedule — ${u}`;
+                const body = (lang === 'ro' ? `Bună ziua (${u}),\n\nAtașat ${grp.length} salariați pentru ${tLbl}:\n` : `Hello (${u}),\n\nPlease find ${grp.length} employee(s) for ${tLbl}:\n`) + grp.map((x, i) => `  ${i + 1}. ${x.full_name} (Valid: ${x.snapshot_valid_until || '-'})`).join('\n');
+                return { service_unit: u, manager_name: ct.manager_name || '', manager_email: ct.manager_email || `${cleanFileName(u).toLowerCase()}@example.com`, count: grp.length, attachment: `${cleanFileName(u)}.xlsx`, subject, body };
+            });
+        },
+        saveContacts(contacts) { const st = loadState(); st.contacts = contacts; saveState(); },
+        addTrack(t) {
+            const st = loadState();
+            const slug = t.label_en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+            const tr = { slug, label_en: t.label_en, label_ro: t.label_ro || t.label_en, color: t.color || '#059669', has_conditional: !!t.has_conditional };
+            st.tracks.push(tr); saveState(); return tr;
+        },
+        deleteTrack(slug) { const st = loadState(); st.tracks = st.tracks.filter(t => t.slug !== slug); saveState(); },
+        resetDemo() { memState = createSeedState(); saveState(); return memState; }
+    };
+})();

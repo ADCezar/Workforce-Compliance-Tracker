@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Workforce Compliance &amp; Scheduling Workbench</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div class="app-shell">
+        <div class="nav-backdrop hidden" id="navBackdrop"></div>
+
+        <!-- Left Navigation Rail -->
+        <aside class="left-rail" id="leftRail">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <path d="M9 12l2 2 4-4"/>
+                        <path d="M12 3l8 4v5c0 5.25-3.4 9.74-8 11-4.6-1.26-8-5.75-8-11V7l8-4z"/>
+                    </svg>
+                </div>
+                <div class="brand-text">
+                    <strong data-i18n="brandTitle">Workforce Compliance</strong>
+                    <span data-i18n="brandSub">Multi-Track HR &amp; Scheduling</span>
+                </div>
+            </div>
+
+            <nav class="rail-nav" id="mainNav">
+                <button type="button" class="nav-item active" data-tab="overview">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>
+                    <span data-i18n="navOverview">Overview</span>
+                </button>
+                <button type="button" class="nav-item" data-tab="employees">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7.5" cy="6.5" r="3"/><path d="M2.5 16c0-2.5 2.2-4.2 5-4.2s5 1.7 5 4.2"/><circle cx="14" cy="7.5" r="2.2"/><path d="M13.5 12c2.2.2 4 1.6 4 3.8"/></svg>
+                    <span data-i18n="navEmployees">Employees</span>
+                    <span class="nav-pill" id="navEmpCount">0</span>
+                </button>
+                <button type="button" class="nav-item" data-tab="campaigns">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg>
+                    <span data-i18n="navCampaigns">Scheduling Cycles</span>
+                    <span class="nav-pill pill-warn hidden" id="navUrgentBadge">0</span>
+                </button>
+                <button type="button" class="nav-item" data-tab="import">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 13V3m0 0l-3.5 3.5M10 3l3.5 3.5"/><path d="M3 13.5v2A1.5 1.5 0 004.5 17h11a1.5 1.5 0 001.5-1.5v-2"/></svg>
+                    <span data-i18n="navImport">Smart Import</span>
+                </button>
+                <button type="button" class="nav-item" data-tab="dispatch">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M3 5.5l7 5 7-5"/></svg>
+                    <span data-i18n="navDispatch">Service Dispatch</span>
+                </button>
+                <button type="button" class="nav-item" data-tab="tracks">
+                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h12M4 10h12M4 14h8"/><circle cx="15" cy="14" r="2"/></svg>
+                    <span data-i18n="navTracks">Tracks &amp; Audit</span>
+                </button>
+            </nav>
+
+            <div class="rail-footer">
+                <div class="rail-stats">
+                    <span class="muted" data-i18n="overdueLabel">Overdue / 30d</span>
+                    <strong id="railAlertText">0 / 0</strong>
+                </div>
+                <div class="runtime-badge" id="runtimeBadge">
+                    <span class="status-dot dot-blue"></span>
+                    <span>CONNECTING</span>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Workspace -->
+        <div class="main-area">
+            <header class="topbar">
+                <div class="topbar-left">
+                    <button type="button" class="btn-icon mobile-only" id="mobileNavBtn" aria-label="Menu">
+                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+                    </button>
+                    <div>
+                        <h1 id="viewTitle" data-i18n="navOverview">Overview</h1>
+                        <p class="subtitle" id="viewSubtitle" data-i18n="subOverview">Live compliance health, bi-monthly checkup cycles, and automated service exports</p>
+                    </div>
+                </div>
+
+                <div class="topbar-actions">
+                    <div class="segmented" id="langSwitch" title="Interface &amp; Export Language">
+                        <button type="button" class="seg-btn active" data-lang="en">EN</button>
+                        <button type="button" class="seg-btn" data-lang="ro">RO</button>
+                    </div>
+                    <button type="button" class="btn btn-outline btn-sm" id="themeToggleBtn" title="Toggle Light / Dark theme">
+                        <svg id="themeIconMoon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16.5 12.2A7 7 0 017.8 3.5a7 7 0 108.7 8.7z"/></svg>
+                        <svg id="themeIconSun" class="hidden" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M3.5 10H1.5M18.5 10h-2M5 5l-1.4-1.4M16.4 16.4L15 15M15 5l1.4-1.4M3.6 16.4L5 15"/></svg>
+                        <span id="themeToggleLabel">Dark</span>
+                    </button>
+                    <button type="button" class="btn btn-outline btn-sm" id="topNewCampaignBtn" data-i18n="btnNewCampaign">+ New Cycle</button>
+                    <button type="button" class="btn btn-primary btn-sm" id="topAddEmpBtn" data-i18n="btnAddEmployee">+ Add Employee</button>
+                </div>
+            </header>
+
+            <!-- Toast Banner -->
+            <div class="toast hidden" id="toastBanner"></div>
+
+            <!-- Hosted Demo Info Banner (shown only when running serverless on GitHub Pages) -->
+            <div class="demo-notice hidden" id="hostedDemoNotice">
+                <strong data-i18n="demoNoticeTitle">Static Browser Demo (GitHub Pages):</strong>
+                <span data-i18n="demoNoticeBody">Uploaded spreadsheets (.xlsx / .csv / .json) are parsed and exported 100% locally in your browser (zero server upload). Changes persist in browser localStorage; clone &amp; run locally for SQLite, .sqlite import, and SMTP dispatch.</span>
+            </div>
+
+            <main class="content-scroll">
+                <!-- View 1: Overview -->
+                <section class="tab-panel active" id="tab-overview">
+                    <div class="kpi-grid">
+                        <div class="kpi-card">
+                            <span class="kpi-label" data-i18n="kpiActiveStaff">ACTIVE WORKFORCE</span>
+                            <strong class="kpi-value" id="kpiActive">0</strong>
+                            <span class="kpi-meta" id="kpiInactiveMeta">0 suspended / ended</span>
+                        </div>
+                        <div class="kpi-card kpi-danger">
+                            <span class="kpi-label" data-i18n="kpiOverdue">OVERDUE CHECKUPS</span>
+                            <strong class="kpi-value" id="kpiOverdue">0</strong>
+                            <span class="kpi-meta" data-i18n="kpiOverdueMeta">Requires immediate booking</span>
+                        </div>
+                        <div class="kpi-card kpi-warn">
+                            <span class="kpi-label" data-i18n="kpiDue30">DUE WITHIN 30 DAYS</span>
+                            <strong class="kpi-value" id="kpiDue30">0</strong>
+                            <span class="kpi-meta" id="kpiDue60Meta">+0 due in 31–60d</span>
+                        </div>
+                        <div class="kpi-card kpi-success">
+                            <span class="kpi-label" data-i18n="kpiCompliant">VALID / COMPLIANT</span>
+                            <strong class="kpi-value" id="kpiValid">0</strong>
+                            <span class="kpi-meta" id="kpiCampaignsMeta">0 active cycle(s)</span>
+                        </div>
+                    </div>
+
+                    <div class="two-col-grid">
+                        <div class="card">
+                            <div class="card-head">
+                                <h2 data-i18n="trackHealthTitle">Compliance Track Health</h2>
+                                <button type="button" class="btn btn-ghost btn-xs" id="goTracksBtn" data-i18n="btnManageTracks">Manage Tracks →</button>
+                            </div>
+                            <div id="trackHealthList" class="track-health-list"></div>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-head">
+                                <h2 data-i18n="urgentTitle">Most Urgent Renewals</h2>
+                                <button type="button" class="btn btn-ghost btn-xs" id="goCampaignsBtn" data-i18n="btnOpenCycles">Scheduling Cycles →</button>
+                            </div>
+                            <div id="urgentPreviewList" class="urgent-list"></div>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2 data-i18n="heatmapTitle">Service Unit Compliance Breakdown</h2>
+                                <p class="muted small" data-i18n="heatmapHint">Click any service unit row to filter the Master Directory by that unit</p>
+                            </div>
+                        </div>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th data-i18n="colServiceUnit">Service Unit</th>
+                                        <th data-i18n="colDivision">Division</th>
+                                        <th data-i18n="colStaff">Headcount</th>
+                                        <th data-i18n="colOverdue">Overdue</th>
+                                        <th data-i18n="colDue30">≤ 30d</th>
+                                        <th data-i18n="colDue60">31–60d</th>
+                                        <th data-i18n="colShortCycle">3/6-Mo Re-eval</th>
+                                        <th data-i18n="colValidCount">Valid</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="heatmapTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- View 2: Employees Master Directory -->
+                <section class="tab-panel" id="tab-employees">
+                    <div class="card filter-card">
+                        <div class="filter-bar">
+                            <input type="text" id="empSearchInput" class="input search-input" data-i18n-placeholder="phSearchEmp" placeholder="Search name, unit, role, email, notes...">
+                            <select id="empDeptFilter" class="input"></select>
+                            <select id="empUnitFilter" class="input"></select>
+                            <select id="empTrackFilter" class="input"></select>
+                            <select id="empStateFilter" class="input"></select>
+                            <select id="empDurationFilter" class="input"></select>
+                            <select id="empContractFilter" class="input"></select>
+                        </div>
+                        <div class="toolbar-row">
+                            <label class="checkbox-label">
+                                <input type="checkbox" id="toggleShowCnp">
+                                <span data-i18n="lblShowCnp">Reveal full CNP</span>
+                            </label>
+                            <div class="btn-group">
+                                <button type="button" class="btn btn-outline btn-sm" id="clearEmpFiltersBtn" data-i18n="btnClearFilters">Clear Filters</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="exportMasterXlsxBtn">Master .xlsx</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="exportMasterCsvBtn">CSV</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="exportMasterJsonBtn">JSON</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="card table-card">
+                        <div class="table-wrap">
+                            <table class="data-table" id="employeesTable">
+                                <thead id="employeesTableHead"></thead>
+                                <tbody id="employeesTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- View 3: Scheduling Campaigns -->
+                <section class="tab-panel" id="tab-campaigns">
+                    <div class="card">
+                        <div class="campaign-header">
+                            <div class="campaign-select-group">
+                                <label class="small muted" for="campaignSelect" data-i18n="lblActiveCycle">Active Scheduling Cycle</label>
+                                <select id="campaignSelect" class="input"></select>
+                            </div>
+                            <div class="btn-group wrap">
+                                <button type="button" class="btn btn-primary btn-sm" id="campNewBtn" data-i18n="btnNewCampaign">+ New Cycle</button>
+                                <button type="button" class="btn btn-success btn-sm" id="campApplyFaBtn" data-i18n="btnApplyFa">Apply Completed FA to Master</button>
+                                <button type="button" class="btn btn-danger-outline btn-sm" id="campDeleteBtn" data-i18n="btnDelete">Delete</button>
+                            </div>
+                        </div>
+
+                        <div class="campaign-meta-strip" id="campaignMetaStrip"></div>
+
+                        <div class="export-deck">
+                            <button type="button" class="btn btn-outline btn-sm" id="expTrackerBtn" data-i18n="btnExpTracker">1. Working Tracker (.xlsx)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="expSignoffMultiBtn" data-i18n="btnExpMulti">2. Sign-Off Multi-Sheet (.xlsx)</button>
+                            <button type="button" class="btn btn-primary btn-sm" id="expSplitZipBtn" data-i18n="btnExpSplitZip">3. Split by Service (.zip)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="expEmlZipBtn" data-i18n="btnExpEmlZip">4. Outlook Drafts (.eml .zip)</button>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="bulk-bar">
+                            <span class="small strong" data-i18n="lblBulkAction">Bulk Update Cycle:</span>
+                            <select id="campBulkUnit" class="input input-sm"></select>
+                            <input type="date" id="campBulkDate" class="input input-sm">
+                            <select id="campBulkFa" class="input input-sm"></select>
+                            <button type="button" class="btn btn-outline btn-sm" id="campBulkApplyBtn" data-i18n="btnApplyBulk">Apply Bulk</button>
+                        </div>
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th>#</th>
+                                        <th data-i18n="colEmpName">Employee Name</th>
+                                        <th data-i18n="colServiceUnit">Service Unit</th>
+                                        <th data-i18n="colLastExam">Last Exam</th>
+                                        <th data-i18n="colDuration">Dur.</th>
+                                        <th data-i18n="colValidUntil">Valid Until</th>
+                                        <th data-i18n="colScheduled">Scheduled (Programare)</th>
+                                        <th data-i18n="colFaStatus">FA Status</th>
+                                        <th data-i18n="colNotes">FA Note</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="campaignItemsBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- View 4: Smart Multi-Format Importer -->
+                <section class="tab-panel" id="tab-import">
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2 data-i18n="importTitle">Universal Multi-Format Import &amp; Schema Auto-Mapper</h2>
+                                <p class="muted small" data-i18n="importDesc">Drop .xlsx, .csv, .tsv, .json, or .sqlite files — disambiguates repeated headers (e.g. two Durata/Valid pairs) and cleans spacing duplicates automatically.</p>
+                            </div>
+                        </div>
+
+                        <div class="dropzone" id="importDropzone">
+                            <input type="file" id="importFileInput" accept=".xlsx,.xlsm,.csv,.tsv,.json,.db,.sqlite,.sqlite3" class="hidden">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                            <strong data-i18n="dropTitle">Click to select file or drag &amp; drop here</strong>
+                            <span class="small muted">.xlsx · .csv · .tsv · .json · .sqlite/.db</span>
+                        </div>
+
+                        <div class="sample-bar">
+                            <span class="small muted" data-i18n="lblSampleTest">Test instant sample schemas:</span>
+                            <button type="button" class="btn btn-outline btn-sm" id="loadSampleMasterBtn" data-i18n="btnSampleMaster">Load 17-Col Master Sample (.xlsx)</button>
+                            <button type="button" class="btn btn-outline btn-sm" id="loadSampleCertsBtn" data-i18n="btnSampleCerts">Load IT Certifications Sample (.csv)</button>
+                            <button type="button" class="btn btn-ghost btn-sm" id="dlSampleMasterBtn" data-i18n="btnDlSample">Download Sample .xlsx</button>
+                        </div>
+                    </div>
+
+                    <div id="importPreviewSection" class="hidden">
+                        <div class="card">
+                            <div class="card-head">
+                                <div>
+                                    <h3 id="importFileMeta">Preview</h3>
+                                    <div class="hygiene-strip" id="importHygieneStrip"></div>
+                                </div>
+                                <div class="btn-group">
+                                    <select id="importSheetSelect" class="input input-sm hidden"></select>
+                                    <select id="importSavedPresetSelect" class="input input-sm"></select>
+                                </div>
+                            </div>
+
+                            <div class="table-wrap">
+                                <table class="data-table">
+                                    <thead>
+                                        <tr>
+                                            <th>#</th>
+                                            <th data-i18n="colSourceHeader">Source Header</th>
+                                            <th data-i18n="colSampleValues">Sample Values</th>
+                                            <th data-i18n="colDetection">Detection</th>
+                                            <th data-i18n="colMappedTarget">Mapped Target Field</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody id="importMappingBody"></tbody>
+                                </table>
+                            </div>
+
+                            <div class="import-commit-bar">
+                                <div class="commit-options">
+                                    <select id="importModeSelect" class="input input-sm">
+                                        <option value="replace" data-i18n="optReplaceDb">Replace current workspace DB</option>
+                                        <option value="merge" data-i18n="optMergeDb">Merge / update by CNP or Name+Unit</option>
+                                    </select>
+                                    <input type="text" id="importPresetName" class="input input-sm" data-i18n-placeholder="phSavePreset" placeholder="Optional: save mapping preset name">
+                                </div>
+                                <button type="button" class="btn btn-primary" id="commitImportBtn" data-i18n="btnCommitImport">Clean &amp; Import Records</button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- View 5: Service Dispatch & Contacts -->
+                <section class="tab-panel" id="tab-dispatch">
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2 data-i18n="dispatchTitle">Service Unit Manager Directory &amp; Email Dispatch</h2>
+                                <p class="muted small" data-i18n="dispatchDesc">Assign manager emails per Compartiment, preview localized dispatch emails, download .eml Outlook drafts with Excel sheets pre-attached, or send via .env SMTP.</p>
+                            </div>
+                            <button type="button" class="btn btn-primary btn-sm" id="saveContactsBtn" data-i18n="btnSaveContacts">Save Directory</button>
+                        </div>
+
+                        <div class="smtp-banner" id="smtpStatusBanner"></div>
+
+                        <div class="table-wrap">
+                            <table class="data-table">
+                                <thead>
+                                    <tr>
+                                        <th data-i18n="colServiceUnit">Service Unit</th>
+                                        <th data-i18n="colManagerName">Unit Manager Name</th>
+                                        <th data-i18n="colManagerEmail">Manager Email</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="contactsTableBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h3 data-i18n="previewDispatchTitle">Per-Service Dispatch Preview (Selected Scheduling Cycle)</h3>
+                                <span class="small muted" id="dispatchCycleName">—</span>
+                            </div>
+                            <div class="btn-group">
+                                <button type="button" class="btn btn-outline btn-sm" id="dispatchDlEmlBtn" data-i18n="btnExpEmlZip">Download Outlook Drafts (.eml .zip)</button>
+                                <button type="button" class="btn btn-primary btn-sm" id="dispatchSendSmtpBtn" data-i18n="btnSendSmtp">Send Emails via SMTP</button>
+                            </div>
+                        </div>
+                        <div id="dispatchPreviewGrid" class="dispatch-grid"></div>
+                    </div>
+                </section>
+
+                <!-- View 6: Compliance Tracks & Audit Log -->
+                <section class="tab-panel" id="tab-tracks">
+                    <div class="two-col-grid">
+                        <div class="card">
+                            <div class="card-head">
+                                <h2 data-i18n="tracksMgmtTitle">Active Compliance Tracks</h2>
+                            </div>
+                            <div id="tracksManageList" class="tracks-manage-list"></div>
+
+                            <form id="addTrackForm" class="track-form">
+                                <h4 data-i18n="addTrackTitle">Add Custom Compliance Track (SSM / PSI / Certs)</h4>
+                                <div class="form-row-3">
+                                    <input type="text" id="newTrackEn" class="input input-sm" required placeholder="English Name (e.g. Fire Safety)">
+                                    <input type="text" id="newTrackRo" class="input input-sm" required placeholder="Romanian Name (e.g. Instructaj PSI)">
+                                    <input type="color" id="newTrackColor" class="input input-color" value="#059669" title="Track accent color">
+                                </div>
+                                <div class="toolbar-row">
+                                    <label class="checkbox-label">
+                                        <input type="checkbox" id="newTrackCond">
+                                        <span data-i18n="lblTrackCond">Supports Conditional flag (Cond.)</span>
+                                    </label>
+                                    <button type="submit" class="btn btn-primary btn-sm" data-i18n="btnAddTrack">Add Track</button>
+                                </div>
+                            </form>
+                        </div>
+
+                        <div class="card">
+                            <div class="card-head">
+                                <h2 data-i18n="auditTitle">Workspace Audit Trail</h2>
+                                <button type="button" class="btn btn-danger-outline btn-sm" id="resetDemoBtn" data-i18n="btnResetDemo">Reset Demo Data (64 Staff)</button>
+                            </div>
+                            <div id="auditLogList" class="audit-list"></div>
+                        </div>
+                    </div>
+                </section>
+            </main>
+        </div>
+    </div>
+
+    <!-- Modal: New Scheduling Cycle -->
+    <div class="modal-backdrop hidden" id="campaignModal">
+        <div class="modal">
+            <div class="modal-head">
+                <h2 data-i18n="modalCampaignTitle">Create Scheduling Cycle</h2>
+                <button type="button" class="btn-icon" id="closeCampaignModalBtn">✕</button>
+            </div>
+            <form id="campaignForm" class="modal-body">
+                <div class="field">
+                    <label for="campNameInput" data-i18n="lblCycleName">Cycle Name</label>
+                    <input type="text" id="campNameInput" class="input" required placeholder="e.g. Dec-Jan Occupational Health">
+                </div>
+                <div class="form-row-2">
+                    <div class="field">
+                        <label for="campTrackSelect" data-i18n="lblCycleTrack">Compliance Track</label>
+                        <select id="campTrackSelect" class="input"></select>
+                    </div>
+                    <div class="field">
+                        <label data-i18n="lblQuickWindow">Quick Expiry Window</label>
+                        <div class="btn-group">
+                            <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="30">≤ 30d</button>
+                            <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="62" data-i18n="btnBiMonthly">Bi-Monthly</button>
+                            <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="90">≤ 90d</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="form-row-2">
+                    <div class="field">
+                        <label for="campFromInput" data-i18n="lblDateFrom">Window From</label>
+                        <input type="date" id="campFromInput" class="input" required>
+                    </div>
+                    <div class="field">
+                        <label for="campToInput" data-i18n="lblDateTo">Expiring Up To</label>
+                        <input type="date" id="campToInput" class="input" required>
+                    </div>
+                </div>
+                <div class="form-row-2">
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="campIncludeOverdue" checked>
+                        <span data-i18n="lblIncOverdue">Include already overdue employees</span>
+                    </label>
+                    <label class="checkbox-label">
+                        <input type="checkbox" id="campExcludeInactive" checked>
+                        <span data-i18n="lblExcInactive">Exclude suspended / ended contracts</span>
+                    </label>
+                </div>
+                <div class="preview-box" id="campMatchPreview">0 matching employee(s)</div>
+                <div class="modal-foot">
+                    <button type="button" class="btn btn-outline" id="cancelCampaignModalBtn" data-i18n="btnCancel">Cancel</button>
+                    <button type="submit" class="btn btn-primary" data-i18n="btnCreateCycle">Create Cycle</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Slide-Over Drawer: Add / Edit Employee -->
+    <div class="drawer-backdrop hidden" id="empDrawerBackdrop"></div>
+    <aside class="drawer hidden" id="empDrawer">
+        <div class="drawer-head">
+            <h2 id="empDrawerTitle" data-i18n="drawerAddEmp">Add Employee</h2>
+            <button type="button" class="btn-icon" id="closeEmpDrawerBtn">✕</button>
+        </div>
+        <form id="empForm" class="drawer-body">
+            <input type="hidden" id="empEditId">
+            <div class="form-row-2">
+                <div class="field">
+                    <label for="empNameInput" data-i18n="colEmpName">Employee Name</label>
+                    <input type="text" id="empNameInput" class="input" required>
+                </div>
+                <div class="field">
+                    <label for="empCnpInput">CNP / National ID</label>
+                    <input type="text" id="empCnpInput" class="input" placeholder="13 digits (optional)">
+                    <span class="small muted" id="empCnpLiveHint"></span>
+                </div>
+            </div>
+            <div class="form-row-2">
+                <div class="field">
+                    <label for="empUnitInput" data-i18n="colServiceUnit">Service Unit</label>
+                    <input type="text" id="empUnitInput" class="input">
+                </div>
+                <div class="field">
+                    <label for="empDeptInput" data-i18n="colDivision">Division</label>
+                    <input type="text" id="empDeptInput" class="input">
+                </div>
+            </div>
+            <div class="form-row-2">
+                <div class="field">
+                    <label for="empRoleInput" data-i18n="colJobTitle">Job Title</label>
+                    <input type="text" id="empRoleInput" class="input">
+                </div>
+                <div class="field">
+                    <label for="empContractSelect" data-i18n="colContract">Contract Status</label>
+                    <select id="empContractSelect" class="input">
+                        <option value="active">Active</option>
+                        <option value="suspended">Suspended (CM / CCC)</option>
+                        <option value="ended">Ended</option>
+                    </select>
+                </div>
+            </div>
+            <div class="form-row-2">
+                <div class="field">
+                    <label for="empEmailInput">Email</label>
+                    <input type="email" id="empEmailInput" class="input">
+                </div>
+                <div class="field">
+                    <label for="empPhoneInput" data-i18n="colPhone">Phone</label>
+                    <input type="text" id="empPhoneInput" class="input">
+                </div>
+            </div>
+            <div class="field">
+                <label for="empNotesInput" data-i18n="colRemarks">Observations / Suspension Notes</label>
+                <input type="text" id="empNotesInput" class="input" placeholder="Optional remarks">
+            </div>
+
+            <div class="drawer-divider" data-i18n="lblTrackRecords">Compliance Track Records</div>
+            <div id="empTrackFields" class="track-fields-stack"></div>
+
+            <div class="drawer-foot">
+                <button type="button" class="btn btn-danger-outline btn-sm hidden" id="deleteEmpBtn" data-i18n="btnDelete">Delete</button>
+                <div class="btn-group">
+                    <button type="button" class="btn btn-outline" id="cancelEmpDrawerBtn" data-i18n="btnCancel">Cancel</button>
+                    <button type="submit" class="btn btn-primary" data-i18n="btnSave">Save Record</button>
+                </div>
+            </div>
+        </form>
+    </aside>
+
+    <script src="i18n.js"></script>
+    <script src="xlsx-lite.js"></script>
+    <script src="demo-engine.js"></script>
+    <script src="app.js"></script>
+</body>
+</html>
