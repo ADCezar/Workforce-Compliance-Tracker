@@ -529,6 +529,12 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"error": "Resource not found"})
 
 
+class _SingleBindThreadingHTTPServer(ThreadingHTTPServer):
+    """Disable SO_REUSEADDR on Windows so two Python processes cannot silently share one port."""
+
+    allow_reuse_address = os.name != "nt"
+
+
 def create_http_server(
     host: str = "127.0.0.1",
     port: int = 8080,
@@ -541,6 +547,6 @@ def create_http_server(
     resolved_web = web_dir or os.path.join(root, "web")
     db = ComplianceDatabase(resolved_db, seed_demo=seed_demo)
     ctx = AppContext(db=db, web_dir=resolved_web)
-    httpd = ThreadingHTTPServer((host, port), ComplianceRequestHandler)
+    httpd = _SingleBindThreadingHTTPServer((host, port), ComplianceRequestHandler)
     httpd.app_context = ctx  # type: ignore[attr-defined]
     return httpd, ctx
