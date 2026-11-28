@@ -74,8 +74,25 @@ class TestDatesAndCnp(unittest.TestCase):
             parse_contract_from_notes("Suspendare CIM-CCC în per. 20/07/2024 - 24/04/2026"),
             ("suspended", "CCC: 20/07/2024 - 24/04/2026"),
         )
+        self.assertEqual(
+            parse_contract_from_notes("Suspendare CIM - CCC 29.04.2025 27.01.2027"),
+            ("suspended", "CCC: 29.04.2025 - 27.01.2027"),
+        )
         self.assertEqual(parse_contract_from_notes("Contract încheiat 01.10.2026"), ("ended", "Încetare CIM: 01.10.2026"))
         self.assertEqual(parse_contract_from_notes("Încetare CIM 16/06/2025"), ("ended", "Încetare CIM: 16/06/2025"))
+        self.assertEqual(
+            parse_contract_from_notes("Suspendare CIM CCC in perioada 10.04.2025 31.12.2025 DEMISIE"),
+            ("ended", "Demisie: 31.12.2025"),
+        )
+        self.assertEqual(parse_contract_from_notes("DECEDAT"), ("ended", "Decedat"))
+        self.assertEqual(parse_contract_from_notes("PENSIONARE"), ("ended", "Pensionare"))
+        self.assertEqual(parse_contract_from_notes("INAPT TEMPORAR"), ("suspended", "Inapt temporar"))
+        self.assertEqual(parse_contract_from_notes("DETAȘARE 24.11.2025 până la data de 23.11.2026"), ("active", "Detașat: 24.11.2025"))
+        self.assertEqual(
+            parse_contract_from_notes("Suspendare CIM - CCC 05/12/2024 - 07/07/2026 Încetare suspendare CIM 08/07/2026"),
+            ("active", "Revenit: 08/07/2026"),
+        )
+        self.assertEqual(parse_contract_from_notes("Încetare CCC în perioada 13.08.2024 - 30.03.2026"), ("active", "Revenit: 13.08.2024"))
         self.assertEqual(parse_contract_from_notes("Programare confirmata"), ("active", ""))
 
 

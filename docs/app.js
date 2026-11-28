@@ -58,6 +58,12 @@
         if (hl.includes('ccc')) return `${ro ? 'Concediu creștere copil (CCC)' : 'Parental Leave (CCC)'}${suffix}`;
         if (hl === 'cm' || hl.includes('medical')) return `${ro ? 'Concediu medical (CM)' : 'Medical Leave (CM)'}${suffix}`;
         if (hl.includes('cfp')) return `${ro ? 'Concediu fără plată (CFP)' : 'Unpaid Leave (CFP)'}${suffix}`;
+        if (hl.includes('decedat')) return `${ro ? 'Decedat' : 'Deceased'}${suffix}`;
+        if (hl.includes('demisie')) return `${ro ? 'Demisie' : 'Resigned'}${suffix}`;
+        if (hl.includes('pensionar')) return `${ro ? 'Pensionare' : 'Retired'}${suffix}`;
+        if (hl.includes('inapt')) return `${ro ? 'Inapt temporar' : 'Temporarily Unfit'}${suffix}`;
+        if (hl.includes('revenit')) return `${ro ? 'Revenit în activitate' : 'Resumed Active'}${suffix}`;
+        if (hl.includes('detaș') || hl.includes('detas')) return `${ro ? 'Detașat' : 'Seconded'}${suffix}`;
         if (hl.includes('încetare') || hl.includes('incetare')) return `${ro ? 'Încetare CIM' : 'Contract Ended'}${suffix}`;
         if (hl.includes('suspend')) return `${ro ? 'Suspendare CIM' : 'Suspended'}${suffix}`;
         return s;
@@ -166,11 +172,9 @@
             : `${s.suspended_employees} suspended · ${s.ended_employees} ended`;
         $('kpiOverdue').textContent = s.overdue_checks;
         $('kpiDue30').textContent = s.due_30_checks;
-        $('kpiDue60Meta').textContent = app.lang === 'ro'
-            ? `+${s.due_60_checks} expiră în 31–60 zile`
-            : `+${s.due_60_checks} due in 31–60 days`;
-        $('kpiDue60Meta').style.color = 'var(--primary)';
-        $('kpiDue60Meta').style.fontWeight = '600';
+        $('kpiDue60Meta').innerHTML = app.lang === 'ro'
+            ? `<strong style="color:var(--primary)">+${s.due_60_checks}</strong> expiră în 31–60 zile`
+            : `<strong style="color:var(--primary)">+${s.due_60_checks}</strong> due in 31–60 days`;
         $('kpiValid').textContent = s.valid_checks;
         $('kpiCampaignsMeta').textContent = app.lang === 'ro'
             ? `${s.active_campaigns} cicluri active`
@@ -208,7 +212,7 @@
                 <div class="track-legend">
                     <span><strong style="color:var(--danger)">${c.overdue || 0}</strong> ${stateLabel('overdue')}</span>
                     <span><strong style="color:var(--warn)">${c.due_30 || 0}</strong> ${stateLabel('due_30')}</span>
-                    <span style="color:var(--primary)"><strong>${c.due_60 || 0}</strong> ${stateLabel('due_60')}</span>
+                    <span><strong style="color:var(--primary)">${c.due_60 || 0}</strong> ${stateLabel('due_60')}</span>
                     <span><strong style="color:var(--success)">${c.valid || 0}</strong> ${stateLabel('valid')}</span>
                 </div>`;
             host.appendChild(card);

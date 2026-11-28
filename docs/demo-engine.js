@@ -131,11 +131,29 @@
         const raw = cleanWs(notes);
         if (!raw) return ['active', ''];
         const norm = stripDiacritics(raw).toLowerCase();
-        const spanM = norm.match(/(\d{1,2}[./-]\d{1,2}[./-]\d{4}(?:\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{4})?)/);
-        const span = spanM ? spanM[1].replace(/\s*[-–]\s*/, ' - ') : '';
+        const rangeM =
+            norm.match(/(\d{1,2}[./-]\d{1,2}[./-]\d{4}\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{4})/) ||
+            norm.match(/(\d{1,2}[./]\d{1,2}\s*[-–]\s*\d{1,2}[./]\d{1,2}[./]\d{4})/) ||
+            norm.match(/(\d{1,2}[./-]\d{1,2}[./-]\d{4}\s+\d{1,2}[./-]\d{1,2}[./-]\d{4})/) ||
+            norm.match(/(\d{1,2}[./-]\d{1,2}[./-]\d{4})/);
+        let span = rangeM ? rangeM[1].trim().replace(/\s*[-–]\s*/, ' - ') : '';
+        if (/^\d{1,2}[./-]\d{1,2}[./-]\d{4}\s+\d{1,2}[./-]\d{1,2}[./-]\d{4}$/.test(span)) span = span.replace(/\s+/, ' - ');
+        const allDates = norm.match(/\d{1,2}[./-]\d{1,2}[./-]\d{4}/g) || [];
+        const endDt = allDates.length ? allDates[allDates.length - 1] : '';
 
-        if (/(contract incheiat|cim incheiat|contract incetat|incetare cim|incetare contract|desfacere cim|incetare|incetat|demisie|pensionare|pensionat|terminated|resigned|offboarded|plecat)/.test(norm)) {
-            return ['ended', span ? `Încetare CIM: ${span}` : 'Încetare CIM'];
+        if (/(decedat|deceased)/.test(norm)) return ['ended', endDt ? `Decedat: ${endDt}` : 'Decedat'];
+        if (/(demisie|resigned)/.test(norm)) return ['ended', endDt ? `Demisie: ${endDt}` : 'Demisie'];
+        if (/(pensionare|pensionat|retired)/.test(norm)) return ['ended', endDt ? `Pensionare: ${endDt}` : 'Pensionare'];
+
+        const resumeRe = /(?:incet(?:are|eaza)\s+(?:suspendare(?:\s+cim)?|ccc|cfp|cm|detasare)|revine in activitate)/;
+        const normNoResume = norm.replace(new RegExp(resumeRe.source, 'g'), ' ');
+        if (/(contract incheiat|cim incheiat|contract incetat|incetare cim|incetare contract|desfacere cim|incetare|incetat|terminated|offboarded|plecat)/.test(normNoResume)) {
+            return ['ended', endDt ? `Încetare CIM: ${endDt}` : 'Încetare CIM'];
+        }
+        const resM = norm.match(/(?:incet(?:are|eaza)\s+(?:suspendare(?:\s+cim)?|ccc|cfp|cm|detasare)|revine in activitate)(?:\D{0,24}(\d{1,2}[./-]\d{1,2}[./-]\d{4}))?/);
+        if (resM) {
+            const rdt = resM[1] || endDt;
+            return ['active', rdt ? `Revenit: ${rdt}` : 'Revenit'];
         }
         if (/(crestere copil|ingrijire copil|parental|maternity)|\bccc\b/.test(norm)) {
             return ['suspended', span ? `CCC: ${span}` : 'CCC'];
@@ -146,8 +164,14 @@
         if (/(concediu medical|medical leave)|\bcm\b/.test(norm)) {
             return ['suspended', span ? `CM: ${span}` : 'CM'];
         }
+        if (/(inapt temporar|incapacitate temporara|temporarily unfit)/.test(norm)) {
+            return ['suspended', span ? `Inapt temporar: ${span}` : 'Inapt temporar'];
+        }
         if (/(suspendat|suspendare|suspended|concediu)/.test(norm)) {
             return ['suspended', span ? `Suspendat: ${span}` : 'Suspendat'];
+        }
+        if (/(detasare|detasat|secondment)/.test(norm)) {
+            return ['active', span ? `Detașat: ${span}` : 'Detașat'];
         }
         return ['active', ''];
     }

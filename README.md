@@ -43,18 +43,20 @@ Real HR master workbooks often place two different compliance categories side-by
 - **Multi-Format Loader (`load_tabular_file`):** Natively reads **`.xlsx` / `.xlsm`** (`openpyxl` with multi-sheet selector), **`.csv` / `.tsv`** (auto-detecting `;`, `,`, `\t` delimiters and `UTF-8-BOM` / `Windows-1250` / `Latin-1` encodings for Romanian diacritics), **`.json`**, and arbitrary **`.sqlite` / `.db`** tables. Scores the first 10 rows to skip banner titles and locate the true table header automatically.
 - **Left-to-Right Contextual State Machine (`detect_schema`):** Scans headers left-to-right while maintaining an active `current_track` anchor. The first `Durata` / `Valid` pair automatically binds to `occupational_health` (**Medicina Muncii**), whereas after encountering `Siguranta` (`traffic_safety`), the second `Durata` / `Valid` pair automatically binds to `traffic_safety` (`DUP PAIR RESOLVED`) rather than colliding.
 - **Universal Adaptability + Content Sniffing:** For arbitrary open-source CSVs (IT security certifications, SSM/PSI training, fleet licenses), unmapped columns are inspected across sample rows to sniff **13-digit Romanian CNPs**, emails, calendar dates (checking date formats *before* phone regexes so ISO dates never misclassify), and sequential row indices.
-- **Automated Data Hygiene:** Strips leading/trailing and duplicate internal whitespace across text fields (automatically merging trailing-space service/division duplicates), parses Excel date serials (`1899-12-30` epoch) + `DD.MM.YYYY` dates, computes missing `valid_until` values from `exam_date + duration_months`, and extracts structured contract states (`active`, `suspended`, `ended`) from free-text observations.
+- **Automated Data Hygiene:** Strips leading/trailing and duplicate internal whitespace across text fields (automatically merging trailing-space service/division duplicates), parses Excel date serials (`1899-12-30` epoch) + `DD.MM.YYYY` dates, computes missing `valid_until` values from `exam_date + duration_months`, and infers granular HR contract states from free-text observations (`Încetare CIM`, `Pensionare`, `Demisie`, `Decedat` vs. `CCC` / `CFP` / `CM` / `Inapt temporar` suspensions, while recognizing `Încetare suspendare` / `Încetare CCC` / `Revine în activitate` as active return-to-work and tagging `Detașare` separately).
 
 ### 2. Dynamic Compliance Tracks, Date Arithmetic & CNP Validation (`engine/dates_and_cnp.py`)
 - **Custom Track Model:** Compliance categories are stored dynamically (`compliance_tracks` + `compliance_records`) rather than fixed columns — pre-configured for **Occupational Health** (with `Cond.` conditional support and `3 / 6 / 12`-month re-evaluation intervals) and **Traffic Safety**, while letting users add unlimited custom tracks (`SSM`, `PSI`, `ISCIR`, cloud certs).
 - **Romanian CNP Checksum & Privacy Masking:** `parse_cnp()` validates all 13 digits against the official control key (`279146358279`), extracts biological sex, birth date, and exact age, guards against Excel float coercion (`...0`), and masks identifiers in the UI (`1880512••••••`) unless explicitly toggled open.
 - **Calendar-Accurate Month Clamping:** `add_months()` handles short months and leap years safely (e.g., `2025-01-31 + 1 mo → 2025-02-28`, `2024-01-31 + 1 mo → 2024-02-29`).
 
-### 3. Bi-Monthly Scheduling Cycles & `FA` Loopback (`storage/db.py`)
+### 3. Bi-Monthly Scheduling Cycles, `FA` Loopback & 15-Step Workspace Undo (`storage/db.py`)
 Replaces ad-hoc monthly folders and temporary filtering sheets:
-- **Live Preview & Campaign Snapshots:** Filter employees whose checkups are overdue or expire within any window (e.g., 30-day, **Bi-Monthly 60-day**, or 90-day cycle) while automatically excluding suspended (`CM` / `CCC`) or ended contracts.
+- **Live Preview & Campaign Snapshots:** Filter employees whose checkups are overdue or expire within any window (e.g., 30-day, **Bi-Monthly 60-day**, or 90-day cycle) while automatically excluding suspended (`CM` / `CCC` / `CFP` / `Inapt temporar`) or ended (`Încetare CIM` / `Demisie` / `Pensionare` / `Decedat`) contracts.
 - **`Programare` & `FA` Status Workflow:** Track every employee inline across real operational states: **`Pending`** (`De programat`), **`To Notify`** (`De anunțat`), **`To Send`** (`De trimis`), **`Email Sent`** (`Trimis email`), **`In Progress`** (`Fișă în derulare`), **`Role Change`** (`Schimbare funcție`), **`Reschedule`** (`De reprogramat`), and green **`Completed (FA)`** (`FA`).
 - **One-Click `Apply Completed FA to Master`:** Promotes every completed `fa_ok` row back into `compliance_records`, setting `exam_date`, automatically recalculating the next `valid_until` (`+3 / +6 / +12` months), clearing in-flight `scheduled_date`, and logging an audit entry.
+- **Reversible 15-Step Workspace Undo (`undo_snapshots`):** Every bulk import, employee mutation, campaign creation/deletion, `Apply FA`, service-directory edit/prune, track update, or demo reset captures a pre-mutation snapshot in SQLite (`can_undo`), enabling instant 1-click rollback directly from the Audit Trail UI or `POST /api/audit/undo`.
+- **Service Directory Maintenance:** Replacing a database automatically wipes stale demo contacts, and **Prune Unused Units** / per-row deletion keeps `Service Dispatch` synced solely to active departments.
 
 ### 4. Automated Excel Splitters & Outlook `.eml` Dispatch (`engine/exporter.py`)
 Eliminates manual formatting and the legacy `SplitByServiceSheetsAndFiles` VBA macro with 4 structured, formula-injection-safe (`=`, `+`, `-`, `@` neutralized) exports in either **English** or **Romanian**:
@@ -156,8 +158,10 @@ SMTP_USE_TLS=true
 | `PUT /api/campaigns/<id>/items/<item_id>` · `POST /api/campaigns/<id>/bulk-update` | Update `Programare` dates, `FA` statuses & notes inline or in bulk |
 | `POST /api/campaigns/<id>/apply-fa` | Promote completed `FA` rows back into Master DB and recalculate next expiry dates |
 | `GET /api/campaigns/<id>/export?kind=tracker_xlsx\|signoff_multisheet\|split_zip\|eml_zip&lang=en\|ro` | Download styled `.xlsx`, split `.zip` per service, or `.eml` Outlook drafts bundle |
-| `GET/PUT /api/contacts` · `POST /api/campaigns/<id>/send-smtp` · `GET /api/campaigns/<id>/dispatch-preview` | Manage unit lead contacts, preview localized emails, or send via SMTP |
-| `GET /api/audit` · `POST /api/workspace/reset-demo` | Read workspace audit log or reset synthetic demo database |
+| `GET/PUT /api/contacts` · `DELETE /api/contacts/<unit>` · `POST /api/contacts/prune-unused` | Manage unit lead contacts, remove rows, or prune unreferenced units |
+| `POST /api/campaigns/<id>/send-smtp` · `GET /api/campaigns/<id>/dispatch-preview` | Preview localized emails or dispatch via `.env` SMTP |
+| `GET /api/audit` · `POST /api/audit/undo` · `POST /api/audit/<id>/undo` | Inspect audit log or restore workspace state from 15-step undo snapshots |
+| `POST /api/workspace/reset-demo` | Reset workspace back to the 64-employee synthetic demo dataset |
 
 ---
 

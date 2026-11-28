@@ -249,8 +249,30 @@ def parse_contract_from_notes(notes: Any) -> Tuple[str, str]:
     if not raw:
         return "active", ""
     norm = strip_diacritics(raw).lower()
-    span_m = re.search(r"(\d{1,2}[./-]\d{1,2}[./-]\d{4}(?:\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{4})?)", norm)
-    span = re.sub(r"\s*[-–]\s*", " - ", span_m.group(1).strip()) if span_m else ""
+
+    range_m = (
+        re.search(r"(\d{1,2}[./-]\d{1,2}[./-]\d{4}\s*[-–]\s*\d{1,2}[./-]\d{1,2}[./-]\d{4})", norm)
+        or re.search(r"(\d{1,2}[./]\d{1,2}\s*[-–]\s*\d{1,2}[./]\d{1,2}[./]\d{4})", norm)
+        or re.search(r"(\d{1,2}[./-]\d{1,2}[./-]\d{4}\s+\d{1,2}[./-]\d{1,2}[./-]\d{4})", norm)
+        or re.search(r"(\d{1,2}[./-]\d{1,2}[./-]\d{4})", norm)
+    )
+    span = ""
+    if range_m:
+        span = re.sub(r"\s*[-–]\s*", " - ", range_m.group(1).strip())
+        if re.fullmatch(r"\d{1,2}[./-]\d{1,2}[./-]\d{4}\s+\d{1,2}[./-]\d{1,2}[./-]\d{4}", span):
+            span = re.sub(r"\s+", " - ", span)
+    all_dates = re.findall(r"\d{1,2}[./-]\d{1,2}[./-]\d{4}", norm)
+    end_dt = all_dates[-1] if all_dates else ""
+
+    if any(tok in norm for tok in ("decedat", "deceased")):
+        return "ended", (f"Decedat: {end_dt}" if end_dt else "Decedat")
+    if any(tok in norm for tok in ("demisie", "resigned")):
+        return "ended", (f"Demisie: {end_dt}" if end_dt else "Demisie")
+    if any(tok in norm for tok in ("pensionare", "pensionat", "retired")):
+        return "ended", (f"Pensionare: {end_dt}" if end_dt else "Pensionare")
+
+    resume_re = r"(?:incet(?:are|eaza)\s+(?:suspendare(?:\s+cim)?|ccc|cfp|cm|detasare)|revine in activitate)"
+    norm_no_resume = re.sub(resume_re, " ", norm)
 
     ended_terms = (
         "contract incheiat",
@@ -261,16 +283,17 @@ def parse_contract_from_notes(notes: Any) -> Tuple[str, str]:
         "desfacere cim",
         "incetare",
         "incetat",
-        "demisie",
-        "pensionare",
-        "pensionat",
         "terminated",
-        "resigned",
         "offboarded",
         "plecat",
     )
-    if any(term in norm for term in ended_terms):
-        return "ended", (f"Încetare CIM: {span}" if span else "Încetare CIM")
+    if any(term in norm_no_resume for term in ended_terms):
+        return "ended", (f"Încetare CIM: {end_dt}" if end_dt else "Încetare CIM")
+
+    res_m = re.search(resume_re + r"(?:\D{0,24}(\d{1,2}[./-]\d{1,2}[./-]\d{4}))?", norm)
+    if res_m:
+        res_dt = res_m.group(1) or end_dt
+        return "active", (f"Revenit: {res_dt}" if res_dt else "Revenit")
 
     if any(tok in norm for tok in ("crestere copil", "ingrijire copil", "parental", "maternity")) or re.search(r"\bccc\b", norm):
         return "suspended", (f"CCC: {span}" if span else "CCC")
@@ -281,7 +304,13 @@ def parse_contract_from_notes(notes: Any) -> Tuple[str, str]:
     if any(tok in norm for tok in ("concediu medical", "medical leave")) or re.search(r"\bcm\b", norm):
         return "suspended", (f"CM: {span}" if span else "CM")
 
+    if any(tok in norm for tok in ("inapt temporar", "incapacitate temporara", "temporarily unfit")):
+        return "suspended", (f"Inapt temporar: {span}" if span else "Inapt temporar")
+
     if any(tok in norm for tok in ("suspendat", "suspendare", "suspended", "concediu")):
         return "suspended", (f"Suspendat: {span}" if span else "Suspendat")
+
+    if any(tok in norm for tok in ("detasare", "detasat", "secondment")):
+        return "active", (f"Detașat: {span}" if span else "Detașat")
 
     return "active", ""
