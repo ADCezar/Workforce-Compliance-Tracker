@@ -8,11 +8,13 @@ import os
 import tempfile
 import threading
 import unittest
+from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 import openpyxl
 
+from app import resolve_default_db_path
 from engine.dates_and_cnp import generate_valid_cnp
 from server.http_app import create_http_server
 
@@ -250,6 +252,52 @@ class TestComplianceHttpApi(unittest.TestCase):
         st, _, undo2 = self._req(f"/api/audit/{imp_entry['id']}/undo", method="POST", body={})
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(undo2)["undone"]["employees_count"], 64)
+
+
+class TestStorageIsolationAndGitignore(unittest.TestCase):
+    def test_default_db_path_is_outside_repository(self) -> None:
+        repo_root = os.path.abspath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        env_copy = {k: v for k, v in os.environ.items() if k != "WCT_DB_PATH"}
+        with patch.dict(os.environ, env_copy, clear=True):
+            resolved = os.path.abspath(resolve_default_db_path())
+        self.assertTrue(resolved.endswith("workforce.db"))
+        try:
+            in_repo = os.path.commonpath([repo_root, resolved]) == repo_root
+        except ValueError:
+            in_repo = False
+        self.assertFalse(in_repo, f"Default DB path {resolved} should stay outside repo {repo_root}")
+
+    def test_wct_db_path_env_override(self) -> None:
+        custom = os.path.join("~", "custom_wct", "workforce.db")
+        with patch.dict(os.environ, {"WCT_DB_PATH": custom}, clear=False):
+            resolved = resolve_default_db_path()
+        self.assertEqual(resolved, os.path.expanduser(custom))
+
+    def test_gitignore_blocks_user_data_artifacts(self) -> None:
+        repo_root = os.path.abspath(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        with open(os.path.join(repo_root, ".gitignore"), encoding="utf-8") as fh:
+            lines = {line.strip() for line in fh if line.strip() and not line.strip().startswith("#")}
+        required = {
+            "data/",
+            ".env",
+            ".env.*",
+            "!.env.example",
+            "*.db",
+            "*.db-wal",
+            "*.db-shm",
+            "*.db-journal",
+            "*.sqlite",
+            "*.sqlite3",
+            "*.xlsx",
+            "*.xlsm",
+            "*.xls",
+            "*.csv",
+            "*.tsv",
+            "*.json",
+            "*.eml",
+            "*.zip",
+        }
+        self.assertTrue(required.issubset(lines), f"Missing .gitignore rules: {sorted(required - lines)}")
 
 
 if __name__ == "__main__":

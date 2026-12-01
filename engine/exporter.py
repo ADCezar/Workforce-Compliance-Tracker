@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import io
+import math
 import re
 import zipfile
 from email.message import EmailMessage
@@ -91,14 +92,52 @@ def format_fa_label(status: str, note: str = "", lang: str = "en") -> str:
     return f"{base} — {extra}" if extra else base
 
 
+def _estimate_wrapped_lines(text: str, col_width: float) -> int:
+    usable = max(6, int(col_width) - 2)
+    s = str(text or "")
+    if not s:
+        return 1
+    total = 0
+    for para in s.splitlines() or [""]:
+        words = para.split()
+        if not words:
+            total += 1
+            continue
+        lines = 1
+        line_len = 0
+        for word in words:
+            w_len = len(word)
+            if w_len > usable:
+                if line_len > 0:
+                    lines += 1
+                    line_len = 0
+                chunks = math.ceil(w_len / usable)
+                lines += max(0, chunks - 1)
+                line_len = (w_len % usable) or usable
+            elif line_len == 0:
+                line_len = w_len
+            elif line_len + 1 + w_len <= usable:
+                line_len += 1 + w_len
+            else:
+                lines += 1
+                line_len = w_len
+        total += lines
+    return max(1, total)
+
+
 def _style_worksheet(
     ws: openpyxl.worksheet.worksheet.Worksheet,
     headers: List[str],
     min_widths: Optional[Dict[int, int]] = None,
+    max_widths: Optional[Dict[int, int]] = None,
+    default_max_width: int = 28,
+    center_cols: Optional[Set[int]] = None,
     landscape: bool = False,
 ) -> None:
     ws.freeze_panes = "A2"
-    ws.row_dimensions[1].height = 26
+    centered = center_cols if center_cols is not None else {1, 4, 5, 6, 7}
+    col_widths: Dict[int, int] = {}
+
     for col_idx, _hdr in enumerate(headers, start=1):
         cell = ws.cell(row=1, column=col_idx)
         cell.fill = _HEADER_FILL
@@ -114,17 +153,31 @@ def _style_worksheet(
             if cell.fill.fill_type is None:
                 cell.font = _BODY_FONT
             cell.alignment = Alignment(
-                horizontal="center" if col_idx in (1, 5, 6, 7) else "left",
+                horizontal="center" if col_idx in centered else "left",
                 vertical="center",
+                wrap_text=True,
             )
             txt = str(cell.value or "")
             if len(txt) > max_len:
                 max_len = len(txt)
         floor = (min_widths or {}).get(col_idx, 10)
-        ws.column_dimensions[get_column_letter(col_idx)].width = max(floor, min(42, max_len + 4))
+        cap = (max_widths or {}).get(col_idx, default_max_width)
+        width = max(floor, min(cap, max_len + 3))
+        col_widths[col_idx] = width
+        ws.column_dimensions[get_column_letter(col_idx)].width = width
+
+    max_hdr_lines = max(
+        (_estimate_wrapped_lines(str(h), col_widths[idx]) for idx, h in enumerate(headers, start=1)),
+        default=1,
+    )
+    ws.row_dimensions[1].height = max(28, max_hdr_lines * 15 + 8)
 
     for row_idx in range(2, ws.max_row + 1):
-        ws.row_dimensions[row_idx].height = 22
+        max_lines = max(
+            (_estimate_wrapped_lines(str(ws.cell(row=row_idx, column=c).value or ""), col_widths[c]) for c in range(1, len(headers) + 1)),
+            default=1,
+        )
+        ws.row_dimensions[row_idx].height = max(22, max_lines * 15 + 6)
 
     if landscape:
         ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
@@ -191,7 +244,14 @@ def export_campaign_tracker_xlsx(
         fa_cell.fill = fill
         fa_cell.font = font
 
-    _style_worksheet(ws, headers, min_widths={1: 8, 2: 24, 3: 24, 8: 22}, landscape=True)
+    _style_worksheet(
+        ws,
+        headers,
+        min_widths={1: 7, 2: 20, 3: 22, 4: 12, 5: 8, 6: 12, 7: 12, 8: 20},
+        max_widths={1: 8, 2: 26, 3: 28, 4: 13, 5: 10, 6: 13, 7: 13, 8: 24},
+        center_cols={1, 4, 5, 6, 7},
+        landscape=True,
+    )
     buf = io.BytesIO()
     wb.save(buf)
     wb.close()
@@ -244,7 +304,14 @@ def _populate_signoff_sheet(
             "",
         ])
         _apply_validity_highlight(ws.cell(row=idx + 1, column=6), valid_val)
-    _style_worksheet(ws, headers, min_widths={1: 8, 2: 24, 3: 22, 8: 24, 9: 24}, landscape=True)
+    _style_worksheet(
+        ws,
+        headers,
+        min_widths={1: 7, 2: 20, 3: 22, 4: 12, 5: 8, 6: 12, 7: 12, 8: 20, 9: 20},
+        max_widths={1: 8, 2: 26, 3: 28, 4: 13, 5: 10, 6: 13, 7: 13, 8: 22, 9: 22},
+        center_cols={1, 4, 5, 6, 7},
+        landscape=True,
+    )
 
 
 def _group_items_by_service(items: List[Dict[str, Any]], lang: str = "en") -> Dict[str, List[Dict[str, Any]]]:
@@ -458,7 +525,21 @@ def export_master_xlsx(
                 _apply_validity_highlight(ws.cell(row=idx + 1, column=6), mm.get("valid_until"))
             if ts.get("valid_until"):
                 _apply_validity_highlight(ws.cell(row=idx + 1, column=12), ts.get("valid_until"))
-        _style_worksheet(ws, headers, min_widths={1: 7, 2: 22, 3: 20, 9: 16}, landscape=True)
+        _style_worksheet(
+            ws,
+            headers,
+            min_widths={
+                1: 6, 2: 18, 3: 20, 4: 11, 5: 7, 6: 11, 7: 7, 8: 11,
+                9: 15, 10: 11, 11: 7, 12: 11, 13: 18, 14: 16, 15: 18, 16: 20, 17: 12,
+            },
+            max_widths={
+                1: 7, 2: 22, 3: 24, 4: 12, 5: 8, 6: 12, 7: 8, 8: 12,
+                9: 16, 10: 12, 11: 8, 12: 12, 13: 24, 14: 20, 15: 22, 16: 24, 17: 14,
+            },
+            default_max_width=22,
+            center_cols={1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17},
+            landscape=True,
+        )
     else:
         headers = (
             ["Nr crt", "Nume", "Compartiment", "Departament", "Functie", "Cnp", "Mail", "Tel.", "Observatii"]
@@ -486,7 +567,14 @@ def export_master_xlsx(
                 rec = recs.get(tr["slug"]) or {}
                 row.extend([rec.get("exam_date") or "", rec.get("duration_months") or "", rec.get("valid_until") or ""])
             ws.append(row)
-        _style_worksheet(ws, headers, min_widths={1: 7, 2: 22, 3: 20}, landscape=True)
+        _style_worksheet(
+            ws,
+            headers,
+            min_widths={1: 6, 2: 18, 3: 20},
+            default_max_width=24,
+            center_cols={1, 6, 8},
+            landscape=True,
+        )
 
     buf = io.BytesIO()
     wb.save(buf)

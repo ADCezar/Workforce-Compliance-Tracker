@@ -121,6 +121,56 @@ class TestExporter(unittest.TestCase):
         self.assertEqual(wb.active.cell(row=1, column=10).value, "Siguranta")
         wb.close()
 
+    def test_long_text_wraps_with_compact_widths_and_dynamic_row_height(self) -> None:
+        long_unit = "SERVICIUL MENTENANTA ECHIPAMENTE SPECIALE AEROPORTUARE"
+        items = [
+            {
+                "full_name": "BOTEZ BOGDAN - COSTIN",
+                "service_unit": long_unit,
+                "snapshot_exam_date": "2026-01-20",
+                "snapshot_duration": 12,
+                "snapshot_valid_until": "2027-01-20",
+                "scheduled_date": "",
+                "fa_status": "pending",
+                "fa_note": "",
+            }
+        ]
+        signoff_raw = export_signoff_multisheet_xlsx(items, self.track, lang="ro")
+        wb_sign = openpyxl.load_workbook(io.BytesIO(signoff_raw))
+        ws_sign = wb_sign.active
+        self.assertTrue(ws_sign.cell(row=2, column=3).alignment.wrap_text)
+        self.assertLessEqual(ws_sign.column_dimensions["C"].width, 28)
+        self.assertGreaterEqual(ws_sign.row_dimensions[2].height, 36)
+        wb_sign.close()
+
+        tracks = [
+            self.track,
+            {"slug": "traffic_safety", "label_en": "Traffic Safety", "label_ro": "Siguranța Circulației"},
+        ]
+        emps = [
+            {
+                "full_name": "BOTEZ BOGDAN - COSTIN",
+                "service_unit": long_unit,
+                "department": "DIRECTIA TEHNICA OPERATIONALA AEROPORT",
+                "job_title": "TEHNICIAN MENTENANTA",
+                "national_id": "1900101123456",
+                "email": "test@example.com",
+                "phone": "0700000000",
+                "notes": "Observatie lunga care trebuie sa treaca automat pe mai multe randuri",
+                "records": {
+                    "occupational_health": {"exam_date": "2026-01-20", "duration_months": 12, "valid_until": "2027-01-20", "conditional": False, "scheduled_date": ""},
+                    "traffic_safety": {"exam_date": "2026-01-20", "duration_months": 12, "valid_until": "2027-01-20", "conditional": False, "scheduled_date": ""},
+                },
+            }
+        ]
+        master_raw = export_master_xlsx(tracks, emps, lang="ro")
+        wb_m = openpyxl.load_workbook(io.BytesIO(master_raw))
+        ws_m = wb_m.active
+        self.assertTrue(ws_m.cell(row=2, column=3).alignment.wrap_text)
+        self.assertLessEqual(ws_m.column_dimensions["C"].width, 24)
+        self.assertGreaterEqual(ws_m.row_dimensions[2].height, 52)
+        wb_m.close()
+
 
 if __name__ == "__main__":
     unittest.main()

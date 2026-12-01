@@ -11,6 +11,7 @@ COPY . .
 RUN mkdir -p /app/data && chown -R appuser:appuser /app
 
 USER appuser
+ENV WCT_DB_PATH=/app/data/workforce.db
 EXPOSE 8080
 
 CMD ["python", "app.py", "--host", "0.0.0.0", "--port", "8080"]

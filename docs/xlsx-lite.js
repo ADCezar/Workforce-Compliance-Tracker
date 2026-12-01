@@ -280,13 +280,50 @@
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
   <cellXfs count="5">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
-    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1"/>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
   </cellXfs>
 </styleSheet>`;
+    }
+
+    function estimateWrappedLines(text, colWidth) {
+        const usable = Math.max(6, Math.floor(colWidth) - 2);
+        const s = String(text ?? '');
+        if (!s) return 1;
+        let total = 0;
+        for (const para of s.split(/\r?\n/)) {
+            const trimmed = para.trim();
+            if (!trimmed) {
+                total += 1;
+                continue;
+            }
+            let lines = 1;
+            let lineLen = 0;
+            for (const word of trimmed.split(/\s+/)) {
+                const wLen = word.length;
+                if (wLen > usable) {
+                    if (lineLen > 0) {
+                        lines += 1;
+                        lineLen = 0;
+                    }
+                    const chunks = Math.ceil(wLen / usable);
+                    lines += Math.max(0, chunks - 1);
+                    lineLen = wLen % usable || usable;
+                } else if (lineLen === 0) {
+                    lineLen = wLen;
+                } else if (lineLen + 1 + wLen <= usable) {
+                    lineLen += 1 + wLen;
+                } else {
+                    lines += 1;
+                    lineLen = wLen;
+                }
+            }
+            total += lines;
+        }
+        return Math.max(1, total);
     }
 
     function buildWorksheetXml(sheet) {
@@ -299,12 +336,20 @@
                 const len = String(r[ci] ?? '').length;
                 if (len > max) max = len;
             }
-            return Math.min(42, Math.max(sheet.minWidths?.[ci] || 10, max + 4));
+            const cap = sheet.maxWidths?.[ci] || (maxCols >= 12 ? 22 : 28);
+            const floor = sheet.minWidths?.[ci] || 10;
+            return Math.min(cap, Math.max(floor, max + 3));
         });
 
         const colsXml = colWidths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
         const rowsXml = rows.map((row, rIdx) => {
             const rowStyles = styles[rIdx] || [];
+            let maxLines = 1;
+            for (let cIdx = 0; cIdx < maxCols; cIdx++) {
+                const lines = estimateWrappedLines(row[cIdx], colWidths[cIdx]);
+                if (lines > maxLines) maxLines = lines;
+            }
+            const rowHeight = rIdx === 0 ? Math.max(28, maxLines * 15 + 8) : Math.max(22, maxLines * 15 + 6);
             const cellsXml = row.map((val, cIdx) => {
                 const ref = `${colLetters(cIdx)}${rIdx + 1}`;
                 const sIdx = rIdx === 0 ? 1 : (rowStyles[cIdx] ?? 0);
@@ -314,7 +359,7 @@
                 const txt = safeText(val == null ? '' : val);
                 return `<c r="${ref}" t="inlineStr" s="${sIdx}"><is><t>${escXml(txt)}</t></is></c>`;
             }).join('');
-            return `<row r="${rIdx + 1}">${cellsXml}</row>`;
+            return `<row r="${rIdx + 1}" ht="${rowHeight}" customHeight="1">${cellsXml}</row>`;
         }).join('');
 
         return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>

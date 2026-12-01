@@ -59,7 +59,7 @@ Replaces ad-hoc monthly folders and temporary filtering sheets:
 - **Service Directory Maintenance:** Replacing a database automatically wipes stale demo contacts, and **Prune Unused Units** / per-row deletion keeps `Service Dispatch` synced solely to active departments.
 
 ### 4. Automated Excel Splitters & Outlook `.eml` Dispatch (`engine/exporter.py`)
-Eliminates manual formatting and the legacy `SplitByServiceSheetsAndFiles` VBA macro with 4 structured, formula-injection-safe (`=`, `+`, `-`, `@` neutralized) exports in either **English** or **Romanian**:
+Eliminates manual formatting and the legacy `SplitByServiceSheetsAndFiles` VBA macro with 4 structured, formula-injection-safe (`=`, `+`, `-`, `@` neutralized) exports in either **English** or **Romanian** — rendered with wrapped text cells (`wrap_text` / `wrapText="1"`), compact screen/print column widths, and dynamic row heights across both server-side OpenPyXL and browser-side `xlsx-lite.js`:
 
 | Export Button | Generated Artifact | Replaces Manual Step |
 | :--- | :--- | :--- |
@@ -116,7 +116,7 @@ pip install -r requirements.txt
 python app.py --host 127.0.0.1 --port 8080
 ```
 
-Open **`http://127.0.0.1:8080/`** in your browser. On first boot, the app initializes a clean **64-employee GDPR-safe synthetic dataset** in local `data/workforce.db` (gitignored). Pass `--no-seed` if you want to start with an empty database and import your own files immediately.
+Open **`http://127.0.0.1:8080/`** in your browser. On first boot, the app initializes a clean **64-employee GDPR-safe synthetic dataset** in an OS-standard user-data folder **outside this Git repository** (`%LOCALAPPDATA%\WorkforceComplianceTracker\workforce.db` on Windows, `~/.local/share/workforce-compliance-tracker/workforce.db` on Linux, `~/Library/Application Support/WorkforceComplianceTracker/workforce.db` on macOS — overridable via `--db-path` or `WCT_DB_PATH`). Combined with `.gitignore` blocking all local DB/Excel/CSV/JSON/EML/ZIP/`.env` files as a second layer of protection, uploaded HR files and databases cannot be accidentally pushed to GitHub. Pass `--no-seed` if you want to start with an empty database and import your own files immediately.
 
 ### Option B — Docker Compose
 
@@ -171,7 +171,7 @@ SMTP_USE_TLS=true
 python -m unittest discover -s tests -v
 ```
 
-Covers date/month-end/leap-year math, Romanian CNP checksum validation, multi-format `.xlsx`/`.csv`/`.json`/`.sqlite` loading, positional duplicate-header resolution, VBA-parity `.xlsx`/`.zip`/`.eml` generation with formula-injection protection, and live HTTP REST API workflows.
+Covers date/month-end/leap-year math, Romanian CNP checksum validation, multi-format `.xlsx`/`.csv`/`.json`/`.sqlite` loading, positional duplicate-header resolution, VBA-parity `.xlsx`/`.zip`/`.eml` generation (with wrapped cells, dynamic row heights, and formula-injection protection), out-of-repo default SQLite storage isolation + `.gitignore` rules, and live HTTP REST API workflows.
 
 ---
 
