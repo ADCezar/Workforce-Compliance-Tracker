@@ -922,8 +922,8 @@
         banner.classList.toggle('smtp-ok', Boolean(app.backendOnline && app.smtp.configured));
         if (!app.backendOnline) {
             banner.textContent = ro
-                ? 'Static Browser Demo: poți edita contactele și descărca draft-uri Outlook (.eml .zip). Trimiterea automată SMTP necesită rularea serverului local cu .env configurat.'
-                : 'Static Browser Demo: edit unit emails and download Outlook .eml drafts offline. Live SMTP requires running python app.py with .env configured.';
+                ? 'Static Browser Demo: poți edita contactele și descărca draft-uri Outlook (.eml .zip) cu fișierele Excel pe servicii deja atașate. Trimiterea automată SMTP necesită rularea serverului local cu .env configurat.'
+                : 'Static Browser Demo: edit unit emails and download Outlook .eml drafts (.zip) with per-service Excel sheets pre-attached. Live SMTP requires running python app.py with .env configured.';
         } else if (app.smtp.configured) {
             banner.textContent = `✓ SMTP Ready (${app.smtp.host} · ${app.smtp.from_email})`;
         } else {

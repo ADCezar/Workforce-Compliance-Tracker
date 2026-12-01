@@ -693,6 +693,101 @@
         return [idx + 1, e.full_name, e.service_unit, mm.exam_date || '', mm.duration_months || '', mm.valid_until || '', mm.conditional ? 'Da' : 'Nu', mm.scheduled_date || '', e.national_id, ts.exam_date || '', ts.duration_months || '', ts.valid_until || '', e.notes, e.job_title, e.department, e.email, e.phone];
     }
 
+    const utf8Enc = new TextEncoder();
+
+    function bytesToBase64(bytes) {
+        const arr = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes || 0);
+        const chunkSize = 0x8000;
+        let binary = '';
+        for (let i = 0; i < arr.length; i += chunkSize) {
+            binary += String.fromCharCode.apply(null, arr.subarray(i, i + chunkSize));
+        }
+        return btoa(binary);
+    }
+
+    function wrapBase64(b64, lineLen = 76) {
+        if (!b64) return '';
+        const lines = [];
+        for (let i = 0; i < b64.length; i += lineLen) {
+            lines.push(b64.slice(i, i + lineLen));
+        }
+        return lines.join('\r\n');
+    }
+
+    function encodeMimeHeader(value) {
+        const clean = String(value ?? '').replace(/[\r\n]+/g, ' ');
+        if (/^[\x20-\x7E]*$/.test(clean)) return clean;
+        const encodedWords = [];
+        let cur = '';
+        let curBytes = 0;
+        for (const ch of clean) {
+            const chBytes = utf8Enc.encode(ch).length;
+            if (cur && curBytes + chBytes > 42) {
+                encodedWords.push(`=?UTF-8?B?${bytesToBase64(utf8Enc.encode(cur))}?=`);
+                cur = ch;
+                curBytes = chBytes;
+            } else {
+                cur += ch;
+                curBytes += chBytes;
+            }
+        }
+        if (cur) {
+            encodedWords.push(`=?UTF-8?B?${bytesToBase64(utf8Enc.encode(cur))}?=`);
+        }
+        return encodedWords.join('\r\n ');
+    }
+
+    function formatMimeFilenameParams(filename) {
+        const safe = String(filename || 'attachment.xlsx').replace(/[\r\n"\\]+/g, '_');
+        if (/^[\x20-\x7E]*$/.test(safe)) {
+            return {
+                ctParam: `name="${safe}"`,
+                cdParam: `filename="${safe}"`
+            };
+        }
+        const asciiFallback = (stripDiacritics(safe).replace(/[^\x20-\x7E]/g, '_') || 'attachment.xlsx').replace(/["\\]/g, '_');
+        const utf8Pct = Array.from(utf8Enc.encode(safe))
+            .map(b => ((b >= 0x41 && b <= 0x5a) || (b >= 0x61 && b <= 0x7a) || (b >= 0x30 && b <= 0x39) || b === 0x2d || b === 0x2e || b === 0x5f)
+                ? String.fromCharCode(b)
+                : `%${b.toString(16).toUpperCase().padStart(2, '0')}`)
+            .join('');
+        return {
+            ctParam: `name="${asciiFallback}"`,
+            cdParam: `filename="${asciiFallback}"; filename*=UTF-8''${utf8Pct}`
+        };
+    }
+
+    function buildEmlWithAttachment({ from, to, subject, body, attachmentName, attachmentBytes }) {
+        const boundary = `----=_WCT_Part_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+        const normBody = String(body ?? '').replace(/\r?\n/g, '\r\n');
+        const bodyB64 = wrapBase64(bytesToBase64(utf8Enc.encode(normBody)));
+        const attachB64 = wrapBase64(bytesToBase64(attachmentBytes));
+        const { ctParam, cdParam } = formatMimeFilenameParams(attachmentName);
+
+        return [
+            `From: ${String(from || 'compliance@example.com').replace(/[\r\n]+/g, ' ')}`,
+            `To: ${String(to || '').replace(/[\r\n]+/g, ' ')}`,
+            `Subject: ${encodeMimeHeader(subject)}`,
+            'MIME-Version: 1.0',
+            'X-Unsent: 1',
+            `Content-Type: multipart/mixed; boundary="${boundary}"`,
+            '',
+            `--${boundary}`,
+            'Content-Type: text/plain; charset="utf-8"',
+            'Content-Transfer-Encoding: base64',
+            '',
+            bodyB64,
+            `--${boundary}`,
+            `Content-Type: application/vnd.openxmlformats-officedocument.spreadsheetml.sheet; ${ctParam}`,
+            'Content-Transfer-Encoding: base64',
+            `Content-Disposition: attachment; ${cdParam}`,
+            '',
+            attachB64,
+            `--${boundary}--`,
+            ''
+        ].join('\r\n');
+    }
+
     window.WctDemoEngine = {
         parseCnp, parseContract, addMonths, parseDate, cleanFileName, formatFa,
         getDashboard() {
@@ -1075,22 +1170,52 @@
                 });
                 return { bytes: window.XlsxLite.writeXlsx([{ name: 'Tracker', rows, styles }]), filename: `scheduling_tracker_${cid}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
             }
+            const fallbackUnit = lang === 'ro' ? 'Nealocat' : 'Unassigned';
             const groups = {};
-            camp.items.forEach(it => { const u = it.service_unit || 'Unassigned'; (groups[u] || (groups[u] = [])).push(it); });
+            camp.items.forEach(it => { const u = it.service_unit || fallbackUnit; (groups[u] || (groups[u] = [])).push(it); });
             if (kind === 'signoff_multisheet') {
                 const sheets = [{ name: lang === 'ro' ? 'Centralizator' : 'Master_List', ...makeSignoffRows(camp.items, tMeta, lang) }];
                 Object.keys(groups).sort().forEach(u => sheets.push({ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }));
                 return { bytes: window.XlsxLite.writeXlsx(sheets), filename: `signoff_multisheet_${cid}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
             }
             if (kind === 'split_zip') {
-                const files = Object.keys(groups).sort().map(u => ({ name: `${cleanFileName(u)}.xlsx`, data: window.XlsxLite.writeXlsx([{ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }]) }));
+                const seen = new Set();
+                const files = Object.keys(groups).sort().map(u => {
+                    const base = cleanFileName(u);
+                    let fname = `${base}.xlsx`;
+                    let c = 1;
+                    while (seen.has(fname.toLowerCase())) {
+                        fname = `${base}_${c}.xlsx`;
+                        c += 1;
+                    }
+                    seen.add(fname.toLowerCase());
+                    return { name: fname, data: window.XlsxLite.writeXlsx([{ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }]) };
+                });
                 return { bytes: window.XlsxLite.buildZip(files), filename: `split_by_service_${cid}.zip`, mime: 'application/zip' };
             }
             if (kind === 'eml_zip') {
                 const previews = this.dispatchPreview(cid, lang);
+                const seen = new Set();
                 const files = previews.map(p => {
-                    const msg = `From: compliance@example.com\r\nTo: ${p.to_emails || p.manager_email}\r\nSubject: ${p.subject}\r\nX-Unsent: 1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${p.body}\r\n\r\n[Export Attachment via Split by Service .zip: ${p.attachment}]\r\n`;
-                    return { name: `${cleanFileName(p.service_unit)}.eml`, data: msg };
+                    const grp = groups[p.service_unit] || [];
+                    const base = cleanFileName(p.service_unit);
+                    let emlName = `${base}.eml`;
+                    let c = 1;
+                    while (seen.has(emlName.toLowerCase())) {
+                        emlName = `${base}_${c}.eml`;
+                        c += 1;
+                    }
+                    seen.add(emlName.toLowerCase());
+                    const xlsxBytes = window.XlsxLite.writeXlsx([{ name: p.service_unit, ...makeSignoffRows(grp, tMeta, lang) }]);
+                    const msg = buildEmlWithAttachment({
+                        from: 'compliance@example.com',
+                        to: p.to_emails || p.manager_email,
+                        subject: p.subject,
+                        body: p.body,
+                        attachmentName: p.attachment || `${base}.xlsx`,
+                        attachmentBytes: xlsxBytes
+                    });
+                    return { name: emlName, data: msg };
                 });
                 return { bytes: window.XlsxLite.buildZip(files), filename: `service_email_drafts_${cid}.zip`, mime: 'application/zip' };
             }
