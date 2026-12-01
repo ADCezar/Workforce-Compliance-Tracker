@@ -894,17 +894,40 @@
         });
     }
 
+    function collectContactsFromDom() {
+        return [...document.querySelectorAll('#contactsTableBody tr')].map(tr => ({
+            service_unit: tr.dataset.unit,
+            manager_name: tr.querySelector('.ct-name').value.trim(),
+            manager_email: tr.querySelector('.ct-email').value.trim(),
+            extra_recipients: Array.isArray(tr._extraRecipients) ? tr._extraRecipients : []
+        }));
+    }
+
+    async function persistContactsNow(toastMsg = null) {
+        const list = collectContactsFromDom();
+        if (app.backendOnline) {
+            const res = await apiJson('/api/contacts', { method: 'PUT', body: JSON.stringify({ contacts: list }) });
+            if (app.dashboard && res.contacts) app.dashboard.contacts = res.contacts;
+        } else {
+            DEMO.saveContacts(list);
+            if (app.dashboard) app.dashboard = DEMO.getDashboard();
+        }
+        if (toastMsg) showToast(toastMsg);
+        await renderDispatchPreviews();
+    }
+
     function renderContacts(contacts) {
+        const ro = app.lang === 'ro';
         const banner = $('smtpStatusBanner');
         banner.classList.toggle('smtp-ok', Boolean(app.backendOnline && app.smtp.configured));
         if (!app.backendOnline) {
-            banner.textContent = app.lang === 'ro'
+            banner.textContent = ro
                 ? 'Static Browser Demo: poți edita contactele și descărca draft-uri Outlook (.eml .zip). Trimiterea automată SMTP necesită rularea serverului local cu .env configurat.'
                 : 'Static Browser Demo: edit unit emails and download Outlook .eml drafts offline. Live SMTP requires running python app.py with .env configured.';
         } else if (app.smtp.configured) {
             banner.textContent = `✓ SMTP Ready (${app.smtp.host} · ${app.smtp.from_email})`;
         } else {
-            banner.textContent = app.lang === 'ro'
+            banner.textContent = ro
                 ? 'SMTP neconfigurat în .env — folosește butonul "Draft-uri Outlook (.eml .zip)" pentru deschidere instant în Outlook cu atașamentele Excel deja incluse.'
                 : 'SMTP not configured in .env — download ready-to-send Outlook .eml drafts (.zip) with per-service Excel sheets pre-attached.';
         }
@@ -914,16 +937,102 @@
         tbody.innerHTML = '';
         (contacts || []).forEach((c, cIdx) => {
             const tr = document.createElement('tr');
+            tr.dataset.unit = c.service_unit;
+            tr._extraRecipients = Array.isArray(c.extra_recipients) ? c.extra_recipients.map(x => ({ name: x.name || '', email: x.email || '' })) : [];
+            const unitEmps = (app.dashboard?.unit_employees || {})[c.service_unit] || [];
+            const empOpts = [`<option value="">${esc(t('phPickUnitEmp'))}</option>`]
+                .concat(unitEmps.map((ue, uIdx) => `<option value="${uIdx}">${esc(ue.full_name)}${ue.email ? ` (${esc(ue.email)})` : (ro ? ' — fără email' : ' — no email')}</option>`))
+                .join('');
+
             tr.innerHTML = `
                 <td class="strong">${esc(c.service_unit)}</td>
                 <td><input type="text" name="ct_name_${cIdx}" aria-label="Manager name for ${esc(c.service_unit)}" class="input input-sm ct-name" value="${esc(c.manager_name || '')}"></td>
                 <td><input type="email" name="ct_email_${cIdx}" aria-label="Manager email for ${esc(c.service_unit)}" class="input input-sm ct-email" value="${esc(c.manager_email || '')}"></td>
-                <td><button type="button" class="btn btn-danger-outline btn-xs del-ct-btn" aria-label="${app.lang === 'ro' ? 'Șterge serviciul' : 'Remove unit'} ${esc(c.service_unit)}" title="${app.lang === 'ro' ? 'Șterge serviciul' : 'Remove unit'}">✕</button></td>`;
-            tr.dataset.unit = c.service_unit;
+                <td>
+                    <div class="recip-cell">
+                        <div class="recip-chips"></div>
+                        <button type="button" class="btn btn-outline btn-xs toggle-recip-btn">${esc(t('btnAddRecipient'))}</button>
+                        <div class="recip-adder hidden">
+                            <select name="recip_pick_${cIdx}" aria-label="Pick employee from ${esc(c.service_unit)}" class="input input-sm recip-pick">${empOpts}</select>
+                            <div class="recip-adder-row">
+                                <input type="text" name="recip_name_${cIdx}" aria-label="Recipient name for ${esc(c.service_unit)}" class="input input-sm recip-in-name" placeholder="${esc(t('phRecipName'))}">
+                                <input type="email" name="recip_email_${cIdx}" aria-label="Recipient email for ${esc(c.service_unit)}" class="input input-sm recip-in-email" placeholder="${esc(t('phRecipEmail'))}">
+                                <button type="button" class="btn btn-primary btn-xs recip-add-confirm">${esc(t('btnAdd'))}</button>
+                            </div>
+                        </div>
+                    </div>
+                </td>
+                <td><button type="button" class="btn btn-danger-outline btn-xs del-ct-btn" aria-label="${ro ? 'Șterge serviciul' : 'Remove unit'} ${esc(c.service_unit)}" title="${ro ? 'Șterge serviciul' : 'Remove unit'}">✕</button></td>`;
+
+            const chipsEl = tr.querySelector('.recip-chips');
+            const adderEl = tr.querySelector('.recip-adder');
+            const pickSel = tr.querySelector('.recip-pick');
+            const nameIn = tr.querySelector('.recip-in-name');
+            const emailIn = tr.querySelector('.recip-in-email');
+
+            const renderRecipChips = () => {
+                chipsEl.innerHTML = '';
+                tr._extraRecipients.forEach((rec, rIdx) => {
+                    const chip = document.createElement('span');
+                    chip.className = 'recip-chip';
+                    const lbl = rec.name ? `${rec.name} <${rec.email}>` : rec.email;
+                    chip.innerHTML = `<span class="recip-chip-txt" title="${esc(lbl)}">${esc(lbl)}</span><button type="button" class="recip-chip-del" aria-label="Remove ${esc(rec.email)}">×</button>`;
+                    chip.querySelector('.recip-chip-del').addEventListener('click', async () => {
+                        tr._extraRecipients.splice(rIdx, 1);
+                        renderRecipChips();
+                        await persistContactsNow(ro ? `Destinatar eliminat din ${c.service_unit}.` : `Removed recipient from ${c.service_unit}.`);
+                    });
+                    chipsEl.appendChild(chip);
+                });
+            };
+            renderRecipChips();
+
+            tr.querySelector('.toggle-recip-btn').addEventListener('click', () => {
+                adderEl.classList.toggle('hidden');
+                if (!adderEl.classList.contains('hidden')) pickSel.focus();
+            });
+            pickSel.addEventListener('change', () => {
+                const idx = pickSel.value === '' ? -1 : Number(pickSel.value);
+                const chosen = idx >= 0 ? unitEmps[idx] : null;
+                if (chosen) {
+                    nameIn.value = chosen.full_name || '';
+                    emailIn.value = chosen.email || '';
+                    if (!emailIn.value) emailIn.focus();
+                }
+            });
+
+            const addRecipient = async () => {
+                const emailVal = emailIn.value.trim();
+                const nameVal = nameIn.value.trim();
+                if (!emailVal || !emailVal.includes('@')) {
+                    showToast(ro ? 'Introdu o adresă de email validă pentru destinatar.' : 'Enter a valid recipient email address.', 'err');
+                    emailIn.focus();
+                    return;
+                }
+                const exists = tr._extraRecipients.some(x => x.email.toLowerCase() === emailVal.toLowerCase());
+                if (exists) {
+                    showToast(ro ? 'Această adresă de email este deja adăugată.' : 'This email address is already added.', 'err');
+                    return;
+                }
+                tr._extraRecipients.push({ name: nameVal, email: emailVal });
+                pickSel.value = '';
+                nameIn.value = '';
+                emailIn.value = '';
+                renderRecipChips();
+                await persistContactsNow(ro ? `Destinatar adăugat la ${c.service_unit}.` : `Added recipient to ${c.service_unit}.`);
+            };
+            tr.querySelector('.recip-add-confirm').addEventListener('click', addRecipient);
+            emailIn.addEventListener('keydown', ev => {
+                if (ev.key === 'Enter') {
+                    ev.preventDefault();
+                    addRecipient();
+                }
+            });
+
             tr.querySelector('.del-ct-btn').addEventListener('click', async () => {
                 if (app.backendOnline) await apiJson(`/api/contacts/${encodeURIComponent(c.service_unit)}`, { method: 'DELETE' });
                 else DEMO.deleteContact(c.service_unit);
-                showToast(app.lang === 'ro' ? `Serviciul "${c.service_unit}" a fost șters.` : `Removed "${c.service_unit}".`);
+                showToast(ro ? `Serviciul "${c.service_unit}" a fost șters.` : `Removed "${c.service_unit}".`);
                 await refreshWorkspace();
             });
             tbody.appendChild(tr);
@@ -996,16 +1105,21 @@
             const statusBadge = p.is_custom
                 ? `<span class="badge badge-due_30">${ro ? 'Personalizat' : 'Custom Draft'}</span>`
                 : `<span class="badge badge-due_60">${ro ? 'Șablon Global' : 'Global Template'}</span>`;
+            const recipBadge = (p.recipient_count || 1) > 1
+                ? `<span class="badge badge-valid">${p.recipient_count} ${ro ? 'destinatari' : 'recipients'}</span>`
+                : '';
+            const toLine = p.to_emails || p.manager_email || '—';
             card.innerHTML = `
                 <div class="toolbar-row">
                     <strong>${esc(p.service_unit)}</strong>
                     <div class="btn-group wrap">
                         ${statusBadge}
+                        ${recipBadge}
                         <span class="badge badge-pending">${p.count} · ${esc(p.attachment)}</span>
                         <button type="button" class="btn btn-outline btn-xs toggle-draft-edit-btn">${ro ? 'Editează Draft' : 'Edit Draft'}</button>
                     </div>
                 </div>
-                <div class="small muted">To: ${esc(p.manager_email || '—')}${p.manager_name ? ` (${esc(p.manager_name)})` : ''}</div>
+                <div class="small muted">To: ${esc(toLine)}${p.manager_name ? ` (${esc(p.manager_name)})` : ''}</div>
                 <div class="small strong">${esc(p.subject)}</div>
                 <pre class="dispatch-body-preview">${esc(p.body)}</pre>
                 <div class="dispatch-edit-panel hidden">
@@ -1545,15 +1659,7 @@
             await refreshWorkspace();
         });
         $('saveContactsBtn').addEventListener('click', async () => {
-            const list = [...document.querySelectorAll('#contactsTableBody tr')].map(tr => ({
-                service_unit: tr.dataset.unit,
-                manager_name: tr.querySelector('.ct-name').value.trim(),
-                manager_email: tr.querySelector('.ct-email').value.trim()
-            }));
-            if (app.backendOnline) await apiJson('/api/contacts', { method: 'PUT', body: JSON.stringify({ contacts: list }) });
-            else DEMO.saveContacts(list);
-            showToast(app.lang === 'ro' ? 'Contacte salvate.' : 'Service directory saved.');
-            await renderDispatchPreviews();
+            await persistContactsNow(app.lang === 'ro' ? 'Contacte salvate.' : 'Service directory saved.');
         });
         $('globalEmailSubject').addEventListener('focus', () => { app.emailTemplateFocusId = 'globalEmailSubject'; });
         $('globalEmailBody').addEventListener('focus', () => { app.emailTemplateFocusId = 'globalEmailBody'; });

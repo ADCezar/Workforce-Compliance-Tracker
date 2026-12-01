@@ -18,6 +18,7 @@ from engine.exporter import (
     _group_items_by_service,
     build_service_email_content,
     clean_file_name,
+    collect_contact_emails,
     default_email_template,
     export_campaign_tracker_xlsx,
     export_employees_csv,
@@ -327,10 +328,14 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                     )
                     raw_subj = (ov or {}).get("subject") or (global_tpl or {}).get("subject") or def_s
                     raw_body = (ov or {}).get("body") or (global_tpl or {}).get("body") or def_b
+                    to_list = collect_contact_emails(ct, fallback_service_name=svc)
                     previews.append({
                         "service_unit": svc,
                         "manager_name": ct.get("manager_name", ""),
                         "manager_email": ct.get("manager_email", ""),
+                        "extra_recipients": ct.get("extra_recipients") or [],
+                        "to_emails": ", ".join(to_list),
+                        "recipient_count": len(to_list),
                         "count": len(grp),
                         "attachment": f"{clean_file_name(svc)}.xlsx",
                         "subject": subj,

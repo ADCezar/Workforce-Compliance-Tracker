@@ -295,7 +295,8 @@
         const contacts = UNIT_CATALOG.map(([unit]) => ({
             service_unit: unit,
             manager_name: `${unit.split(' ')[0]} Unit Lead`,
-            manager_email: `${unit.toLowerCase().replace(/ /g, '.').replace(/&/g, 'and')}.lead@example.com`
+            manager_email: `${unit.toLowerCase().replace(/ /g, '.').replace(/&/g, 'and')}.lead@example.com`,
+            extra_recipients: []
         }));
 
         return {
@@ -599,6 +600,49 @@
         return { subject: subFn(subjTpl), body: subFn(bodyTpl) };
     }
 
+    function normalizeExtraRecipients(raw) {
+        if (!Array.isArray(raw)) return [];
+        const out = [];
+        const seen = new Set();
+        raw.forEach(entry => {
+            const name = typeof entry === 'object' && entry ? cleanWs(entry.name) : '';
+            const rawEmail = typeof entry === 'object' && entry ? cleanWs(entry.email) : cleanWs(entry);
+            if (!rawEmail) return;
+            rawEmail.split(/[,;\n]+/).forEach(part => {
+                const email = cleanWs(part);
+                if (!email) return;
+                const low = email.toLowerCase();
+                if (seen.has(low)) return;
+                seen.add(low);
+                out.push({ name, email });
+            });
+        });
+        return out;
+    }
+
+    function collectContactEmails(contact, fallbackServiceName = '') {
+        const out = [];
+        const seen = new Set();
+        const add = raw => {
+            const s = cleanWs(raw);
+            if (!s) return;
+            s.split(/[,;\n]+/).forEach(part => {
+                const addr = cleanWs(part);
+                if (!addr) return;
+                const low = addr.toLowerCase();
+                if (seen.has(low)) return;
+                seen.add(low);
+                out.push(addr);
+            });
+        };
+        add(contact?.manager_email);
+        (contact?.extra_recipients || []).forEach(r => add(typeof r === 'object' && r ? r.email : r));
+        if (!out.length && fallbackServiceName) {
+            out.push(`${cleanFileName(fallbackServiceName).toLowerCase()}@example.com`);
+        }
+        return out;
+    }
+
     function buildServiceEmail(serviceName, camp, grp, trackMeta, contact, lang, globalTpl, overrideTpl) {
         const trackLbl = cleanWs(lang === 'ro' ? (trackMeta.label_ro || trackMeta.label_en) : (trackMeta.label_en || trackMeta.slug));
         const dFrom = formatDisplayDate(camp.date_from, lang);
@@ -606,7 +650,8 @@
         const period = (dFrom !== '-' && dTo !== '-') ? (lang === 'ro' ? `${dFrom} – ${dTo}` : `${dFrom} to ${dTo}`) : (dFrom !== '-' ? dFrom : (dTo !== '-' ? dTo : '-'));
         const attachment = `${cleanFileName(serviceName)}.xlsx`;
         const mgrName = cleanWs(contact?.manager_name) || (lang === 'ro' ? `echipa ${serviceName}` : `${serviceName} team`);
-        const mgrEmail = cleanWs(contact?.manager_email) || `${cleanFileName(serviceName).toLowerCase()}@example.com`;
+        const allEmails = collectContactEmails(contact, serviceName);
+        const mgrEmail = allEmails.join(', ');
         const roster = grp.map((x, i) => {
             const validDisp = formatDisplayDate(x.snapshot_valid_until, lang);
             const schedP = parseDate(x.scheduled_date);
@@ -681,6 +726,13 @@
                     Object.values(e.records).forEach(r => { if (b[r.state] != null) b[r.state]++; if (r.duration_months && r.duration_months <= 6) b.short_cycle++; });
                 }
             });
+            const unit_employees = {};
+            emps.forEach(e => {
+                if (e.contract_status === 'ended') return;
+                const u = e.service_unit || 'Unassigned';
+                (unit_employees[u] || (unit_employees[u] = [])).push({ id: e.id, full_name: e.full_name, email: e.email || '' });
+            });
+            Object.values(unit_employees).forEach(arr => arr.sort((a, b) => a.full_name.localeCompare(b.full_name)));
             return {
                 summary: {
                     total_employees: emps.length,
@@ -697,7 +749,8 @@
                 service_heatmap: Object.values(units).sort((a, b) => b.overdue - a.overdue || b.due_30 - a.due_30),
                 urgent_items: urgent.slice(0, 15),
                 campaigns: st.campaigns.map(c => ({ ...c, counts: { total: c.items.length, fa_ok_count: c.items.filter(x => x.fa_status === 'fa_ok').length, unapplied_fa_count: c.items.filter(x => x.fa_status === 'fa_ok' && !x.applied_to_master).length } })),
-                contacts: st.contacts,
+                contacts: st.contacts.map(c => ({ ...c, extra_recipients: normalizeExtraRecipients(c.extra_recipients || []) })),
+                unit_employees,
                 filters: {
                     departments: [...new Set(emps.map(e => e.department).filter(Boolean))].sort(),
                     service_units: [...new Set(emps.map(e => e.service_unit).filter(Boolean))].sort(),
@@ -1036,7 +1089,7 @@
             if (kind === 'eml_zip') {
                 const previews = this.dispatchPreview(cid, lang);
                 const files = previews.map(p => {
-                    const msg = `From: compliance@example.com\r\nTo: ${p.manager_email}\r\nSubject: ${p.subject}\r\nX-Unsent: 1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${p.body}\r\n\r\n[Export Attachment via Split by Service .zip: ${p.attachment}]\r\n`;
+                    const msg = `From: compliance@example.com\r\nTo: ${p.to_emails || p.manager_email}\r\nSubject: ${p.subject}\r\nX-Unsent: 1\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n${p.body}\r\n\r\n[Export Attachment via Split by Service .zip: ${p.attachment}]\r\n`;
                     return { name: `${cleanFileName(p.service_unit)}.eml`, data: msg };
                 });
                 return { bytes: window.XlsxLite.buildZip(files), filename: `service_email_drafts_${cid}.zip`, mime: 'application/zip' };
@@ -1187,10 +1240,14 @@
                 const ct = cMap.get(u) || {};
                 const ov = tpl.overrides[u] || null;
                 const built = buildServiceEmail(u, camp, grp, tMeta, ct, l, globalTpl, ov);
+                const toList = collectContactEmails(ct, u);
                 return {
                     service_unit: u,
                     manager_name: ct.manager_name || '',
-                    manager_email: built.manager_email,
+                    manager_email: ct.manager_email || '',
+                    extra_recipients: normalizeExtraRecipients(ct.extra_recipients || []),
+                    to_emails: toList.join(', '),
+                    recipient_count: toList.length,
                     count: grp.length,
                     attachment: built.attachment,
                     subject: built.subject,
@@ -1204,7 +1261,12 @@
         saveContacts(contacts) {
             const st = loadState();
             recordDemoUndo(st, 'CONTACTS_UPDATE', `Updated ${contacts.length} service contact(s).`);
-            st.contacts = contacts;
+            st.contacts = contacts.map(c => ({
+                service_unit: cleanWs(c.service_unit),
+                manager_name: cleanWs(c.manager_name),
+                manager_email: cleanWs(c.manager_email),
+                extra_recipients: normalizeExtraRecipients(c.extra_recipients || [])
+            }));
             saveState();
         },
         deleteContact(unit) {

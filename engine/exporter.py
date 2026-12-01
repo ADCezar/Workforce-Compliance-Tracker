@@ -495,13 +495,48 @@ def render_email_template(subject_tpl: str, body_tpl: str, context: Dict[str, st
     return pattern.sub(_sub, subject_tpl), pattern.sub(_sub, body_tpl)
 
 
+def collect_contact_emails(
+    contact: Optional[Dict[str, Any]],
+    fallback_service_name: str = "",
+) -> List[str]:
+    """Collect deduplicated manager + extra recipient emails preserving order."""
+    out: List[str] = []
+    seen: Set[str] = set()
+    ct = contact or {}
+
+    def _add(raw_val: Any) -> None:
+        s = clean_whitespace(raw_val)
+        if not s:
+            return
+        for part in re.split(r"[,;\n]+", s):
+            addr = clean_whitespace(part)
+            if not addr:
+                continue
+            low = addr.lower()
+            if low in seen:
+                continue
+            seen.add(low)
+            out.append(addr)
+
+    _add(ct.get("manager_email"))
+    for extra in ct.get("extra_recipients") or []:
+        if isinstance(extra, dict):
+            _add(extra.get("email"))
+        else:
+            _add(extra)
+
+    if not out and fallback_service_name:
+        out.append(f"{clean_file_name(fallback_service_name).lower()}.lead@example.com")
+    return out
+
+
 def build_service_email_content(
     service_name: str,
     campaign: Dict[str, Any],
     grp: List[Dict[str, Any]],
     track_meta: Dict[str, Any],
     lang: str = "en",
-    contact: Optional[Dict[str, str]] = None,
+    contact: Optional[Dict[str, Any]] = None,
     global_template: Optional[Dict[str, str]] = None,
     override_template: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, str]:
@@ -520,7 +555,8 @@ def build_service_email_content(
     mgr_name = clean_whitespace((contact or {}).get("manager_name")) or (
         f"echipa {service_name}" if lang == "ro" else f"{service_name} team"
     )
-    mgr_email = clean_whitespace((contact or {}).get("manager_email")) or f"{clean_file_name(service_name).lower()}.lead@example.com"
+    all_emails = collect_contact_emails(contact, fallback_service_name=service_name)
+    mgr_email = ", ".join(all_emails)
 
     roster_lines = []
     for idx, it in enumerate(grp, start=1):
@@ -569,7 +605,7 @@ def export_service_eml_zip(
     campaign: Dict[str, Any],
     items: List[Dict[str, Any]],
     track_meta: Dict[str, Any],
-    contacts_map: Dict[str, Dict[str, str]],
+    contacts_map: Dict[str, Dict[str, Any]],
     lang: str = "en",
     sender_email: str = "compliance@example.com",
     global_template: Optional[Dict[str, str]] = None,
@@ -581,7 +617,8 @@ def export_service_eml_zip(
         for service_name, grp in _group_items_by_service(items, lang=lang).items():
             base = clean_file_name(service_name)
             contact = contacts_map.get(service_name, {})
-            recipient = clean_whitespace(contact.get("manager_email")) or f"{base.lower()}.lead@example.com"
+            recipients = collect_contact_emails(contact, fallback_service_name=service_name)
+            recipient_header = ", ".join(recipients)
             override_tpl = (overrides_map or {}).get(service_name)
             subject, body = build_service_email_content(
                 service_name,
@@ -598,7 +635,7 @@ def export_service_eml_zip(
             msg = EmailMessage()
             msg["Subject"] = subject
             msg["From"] = sender_email
-            msg["To"] = recipient
+            msg["To"] = recipient_header
             msg["X-Unsent"] = "1"
             msg.set_content(body)
             msg.add_attachment(

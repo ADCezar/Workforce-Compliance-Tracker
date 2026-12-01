@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sqlite3
 import threading
 import time
@@ -128,6 +129,7 @@ class ComplianceDatabase:
                 service_unit TEXT PRIMARY KEY,
                 manager_name TEXT NOT NULL DEFAULT '',
                 manager_email TEXT NOT NULL DEFAULT '',
+                extra_recipients_json TEXT NOT NULL DEFAULT '[]',
                 updated_at REAL NOT NULL
             );
 
@@ -155,6 +157,9 @@ class ComplianceDatabase:
             );
             """
         )
+        cols = {r["name"] for r in self._conn.execute("PRAGMA table_info(service_contacts)").fetchall()}
+        if "extra_recipients_json" not in cols:
+            self._conn.execute("ALTER TABLE service_contacts ADD COLUMN extra_recipients_json TEXT NOT NULL DEFAULT '[]'")
         self._conn.commit()
 
     def _log(self, action: str, summary: str, details: Optional[Dict[str, Any]] = None) -> int:
@@ -1075,12 +1080,55 @@ class ComplianceDatabase:
 
     # --- Contacts, Audit & Dashboard ---
 
+    @staticmethod
+    def _normalize_extra_recipients(raw: Any) -> List[Dict[str, str]]:
+        if raw is None:
+            return []
+        items = raw
+        if isinstance(raw, str):
+            raw_s = raw.strip()
+            if not raw_s:
+                return []
+            try:
+                parsed = json.loads(raw_s)
+                items = parsed if isinstance(parsed, list) else [raw_s]
+            except ValueError:
+                items = re.split(r"[,;\n]+", raw_s)
+        if not isinstance(items, list):
+            return []
+        out: List[Dict[str, str]] = []
+        seen_emails: set[str] = set()
+        for entry in items:
+            if isinstance(entry, dict):
+                name = clean_whitespace(entry.get("name"))
+                raw_emails = clean_whitespace(entry.get("email"))
+            else:
+                name = ""
+                raw_emails = clean_whitespace(entry)
+            if not raw_emails:
+                continue
+            for part in re.split(r"[,;\n]+", raw_emails):
+                email_val = clean_whitespace(part)
+                if not email_val:
+                    continue
+                low = email_val.lower()
+                if low in seen_emails:
+                    continue
+                seen_emails.add(low)
+                out.append({"name": name, "email": email_val})
+        return out
+
     def list_contacts(self) -> List[Dict[str, Any]]:
         with self._lock:
             rows = self._conn.execute("SELECT * FROM service_contacts ORDER BY service_unit ASC").fetchall()
-            return [dict(r) for r in rows]
+            out: List[Dict[str, Any]] = []
+            for r in rows:
+                d = dict(r)
+                d["extra_recipients"] = self._normalize_extra_recipients(d.get("extra_recipients_json"))
+                out.append(d)
+            return out
 
-    def get_contacts_map(self) -> Dict[str, Dict[str, str]]:
+    def get_contacts_map(self) -> Dict[str, Dict[str, Any]]:
         return {c["service_unit"]: c for c in self.list_contacts()}
 
     def get_email_templates(self, lang: str = "en", campaign_id: Optional[int] = None) -> Dict[str, Any]:
@@ -1177,17 +1225,33 @@ class ComplianceDatabase:
                 unit = clean_whitespace(item.get("service_unit"))
                 if not unit:
                     continue
-                self._conn.execute(
-                    """
-                    INSERT INTO service_contacts (service_unit, manager_name, manager_email, updated_at)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(service_unit) DO UPDATE SET
-                        manager_name = excluded.manager_name,
-                        manager_email = excluded.manager_email,
-                        updated_at = excluded.updated_at
-                    """,
-                    (unit, clean_whitespace(item.get("manager_name")), clean_whitespace(item.get("manager_email")), now),
-                )
+                has_extra = "extra_recipients" in item
+                extra_json = json.dumps(self._normalize_extra_recipients(item.get("extra_recipients")), ensure_ascii=False) if has_extra else None
+                if has_extra:
+                    self._conn.execute(
+                        """
+                        INSERT INTO service_contacts (service_unit, manager_name, manager_email, extra_recipients_json, updated_at)
+                        VALUES (?, ?, ?, ?, ?)
+                        ON CONFLICT(service_unit) DO UPDATE SET
+                            manager_name = excluded.manager_name,
+                            manager_email = excluded.manager_email,
+                            extra_recipients_json = excluded.extra_recipients_json,
+                            updated_at = excluded.updated_at
+                        """,
+                        (unit, clean_whitespace(item.get("manager_name")), clean_whitespace(item.get("manager_email")), extra_json, now),
+                    )
+                else:
+                    self._conn.execute(
+                        """
+                        INSERT INTO service_contacts (service_unit, manager_name, manager_email, extra_recipients_json, updated_at)
+                        VALUES (?, ?, ?, '[]', ?)
+                        ON CONFLICT(service_unit) DO UPDATE SET
+                            manager_name = excluded.manager_name,
+                            manager_email = excluded.manager_email,
+                            updated_at = excluded.updated_at
+                        """,
+                        (unit, clean_whitespace(item.get("manager_name")), clean_whitespace(item.get("manager_email")), now),
+                    )
             self._log_with_undo("CONTACTS_UPDATE", f"Updated directory contacts for {len(items)} service unit(s).", snap)
             self._conn.commit()
         return self.list_contacts()
@@ -1296,8 +1360,8 @@ class ComplianceDatabase:
                 )
             for ct in snap.get("service_contacts", []):
                 self._conn.execute(
-                    "INSERT INTO service_contacts (service_unit, manager_name, manager_email, updated_at) VALUES (?, ?, ?, ?)",
-                    (ct["service_unit"], ct["manager_name"], ct["manager_email"], ct["updated_at"]),
+                    "INSERT INTO service_contacts (service_unit, manager_name, manager_email, extra_recipients_json, updated_at) VALUES (?, ?, ?, ?, ?)",
+                    (ct["service_unit"], ct["manager_name"], ct["manager_email"], ct.get("extra_recipients_json", "[]"), ct["updated_at"]),
                 )
 
             self._conn.execute("DELETE FROM undo_snapshots WHERE id >= ?", (row["id"],))
@@ -1393,6 +1457,18 @@ class ComplianceDatabase:
         departments = sorted({e["department"] for e in employees if e["department"]})
         service_units = sorted({e["service_unit"] for e in employees if e["service_unit"]})
         job_titles = sorted({e["job_title"] for e in employees if e["job_title"]})
+        unit_employees: Dict[str, List[Dict[str, Any]]] = {}
+        for emp in employees:
+            if emp["contract_status"] == "ended":
+                continue
+            unit_key = emp["service_unit"] or "Unassigned"
+            unit_employees.setdefault(unit_key, []).append({
+                "id": emp["id"],
+                "full_name": emp["full_name"],
+                "email": emp.get("email") or "",
+            })
+        for unit_key in unit_employees:
+            unit_employees[unit_key].sort(key=lambda x: x["full_name"].lower())
 
         return {
             "summary": {
@@ -1411,6 +1487,7 @@ class ComplianceDatabase:
             "urgent_items": urgent_items[:15],
             "campaigns": campaigns,
             "contacts": contacts,
+            "unit_employees": unit_employees,
             "filters": {"departments": departments, "service_units": service_units, "job_titles": job_titles},
             "audit_recent": self.list_audit_log(limit=10),
         }

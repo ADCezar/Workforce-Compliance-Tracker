@@ -474,6 +474,66 @@ class TestComplianceHttpApi(unittest.TestCase):
         self.assertEqual(susp_after["notes"], susp_emp["notes"])
         self.assertEqual(susp_after["records"]["fire_safety"]["valid_until"], "2027-06-01")
 
+    def test_contacts_extra_recipients_persist_preview_eml_and_undo(self) -> None:
+        _, _, dash0_raw = self._req("/api/dashboard")
+        dash0 = json.loads(dash0_raw)
+        self.assertIn("unit_employees", dash0)
+        self.assertGreater(len(dash0["unit_employees"].get("Fleet Dispatch", [])), 0)
+        camp_id = dash0["campaigns"][0]["id"]
+
+        st, _, put_raw = self._req(
+            "/api/contacts",
+            method="PUT",
+            body={
+                "contacts": [
+                    {
+                        "service_unit": "Fleet Dispatch",
+                        "manager_name": "Elena Lead",
+                        "manager_email": "lead@example.com",
+                        "extra_recipients": [
+                            {"name": "Colleague A", "email": "col.a@example.com"},
+                            {"name": "Colleague B", "email": "col.b@example.com"},
+                        ],
+                    }
+                ]
+            },
+        )
+        self.assertEqual(st, 200)
+        fleet_ct = next(c for c in json.loads(put_raw)["contacts"] if c["service_unit"] == "Fleet Dispatch")
+        self.assertEqual([r["email"] for r in fleet_ct["extra_recipients"]], ["col.a@example.com", "col.b@example.com"])
+
+        # Preview shows all recipients combined
+        _, _, prev_raw = self._req(f"/api/campaigns/{camp_id}/dispatch-preview?lang=ro")
+        fleet_prev = next(p for p in json.loads(prev_raw)["previews"] if p["service_unit"] == "Fleet Dispatch")
+        self.assertEqual(fleet_prev["recipient_count"], 3)
+        self.assertEqual(fleet_prev["to_emails"], "lead@example.com, col.a@example.com, col.b@example.com")
+
+        # Exported .eml has all 3 recipients in To header
+        st, _, zip_bytes = self._req(f"/api/campaigns/{camp_id}/export?kind=eml_zip&lang=ro")
+        self.assertEqual(st, 200)
+        with zipfile.ZipFile(io.BytesIO(zip_bytes), "r") as zf:
+            eml_bytes = zf.read("Fleet_Dispatch.eml")
+        msg = BytesParser(policy=policy.default).parsebytes(eml_bytes)
+        self.assertEqual(msg["To"], "lead@example.com, col.a@example.com, col.b@example.com")
+
+        # Legacy PUT without extra_recipients preserves existing extra recipients
+        st, _, put2_raw = self._req(
+            "/api/contacts",
+            method="PUT",
+            body={"contacts": [{"service_unit": "Fleet Dispatch", "manager_name": "Elena Updated", "manager_email": "lead@example.com"}]},
+        )
+        self.assertEqual(st, 200)
+        fleet_ct2 = next(c for c in json.loads(put2_raw)["contacts"] if c["service_unit"] == "Fleet Dispatch")
+        self.assertEqual([r["email"] for r in fleet_ct2["extra_recipients"]], ["col.a@example.com", "col.b@example.com"])
+
+        # Undo restores previous contact state cleanly
+        st, _, _ = self._req("/api/audit/undo", method="POST", body={})
+        self.assertEqual(st, 200)
+        _, _, ct_after_undo = self._req("/api/contacts")
+        fleet_undo = next(c for c in json.loads(ct_after_undo)["contacts"] if c["service_unit"] == "Fleet Dispatch")
+        self.assertEqual(fleet_undo["manager_name"], "Elena Lead")
+        self.assertEqual([r["email"] for r in fleet_undo["extra_recipients"]], ["col.a@example.com", "col.b@example.com"])
+
 
 class TestStorageIsolationAndGitignore(unittest.TestCase):
     def test_default_db_path_is_outside_repository(self) -> None:

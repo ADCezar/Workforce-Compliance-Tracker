@@ -835,7 +835,7 @@ html, body {
 .item-sched { max-width: 130px; padding: 4px 6px; font-size: 0.74rem; }
 .item-fa { max-width: 132px; padding: 4px 6px; font-size: 0.74rem; }
 .item-note { width: 100%; min-width: 90px; max-width: 128px; padding: 4px 7px; font-size: 0.74rem; }
-.ct-name, .ct-email { width: 100%; min-width: 190px; }
+.ct-name, .ct-email { width: 100%; min-width: 155px; }
 .emp-subline { max-width: 185px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .clickable-row { cursor: pointer; }
@@ -1056,6 +1056,74 @@ html, body {
     display: flex;
     flex-direction: column;
     gap: 8px;
+}
+
+.recip-cell {
+    min-width: 245px;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 6px;
+}
+
+.recip-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+}
+
+.recip-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    max-width: 100%;
+    padding: 3px 7px;
+    border-radius: 6px;
+    background: var(--primary-tint);
+    border: 1px solid var(--primary-tint-border);
+    color: var(--primary-accent);
+    font-size: 0.71rem;
+    font-weight: 500;
+}
+
+.recip-chip-txt {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    max-width: 220px;
+}
+
+.recip-chip-del {
+    border: none;
+    background: transparent;
+    color: inherit;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    padding: 0 2px;
+    line-height: 1;
+}
+
+.recip-adder {
+    width: 100%;
+    background: var(--elevated);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.recip-adder-row {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr auto;
+    gap: 6px;
+    align-items: center;
+}
+
+@media (max-width: 780px) {
+    .recip-adder-row { grid-template-columns: 1fr; }
 }
 
 /* Tracks Form & Audit */

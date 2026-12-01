@@ -14,6 +14,7 @@ from engine.exporter import (
     _single_service_xlsx_bytes,
     build_service_email_content,
     clean_file_name,
+    collect_contact_emails,
 )
 
 
@@ -55,7 +56,7 @@ def send_service_emails(
     campaign: Dict[str, Any],
     items: List[Dict[str, Any]],
     track_meta: Dict[str, Any],
-    contacts_map: Dict[str, Dict[str, str]],
+    contacts_map: Dict[str, Dict[str, Any]],
     lang: str = "en",
     global_template: Optional[Dict[str, str]] = None,
     overrides_map: Optional[Dict[str, Dict[str, str]]] = None,
@@ -84,10 +85,11 @@ def send_service_emails(
 
         for service_name, grp in groups.items():
             contact = contacts_map.get(service_name, {})
-            recipient = clean_whitespace(contact.get("manager_email"))
-            if not recipient or "@" not in recipient:
-                skipped.append({"service_unit": service_name, "reason": "Missing manager email"})
+            valid_recipients = [e for e in collect_contact_emails(contact) if "@" in e]
+            if not valid_recipients:
+                skipped.append({"service_unit": service_name, "reason": "Missing manager or recipient email"})
                 continue
+            recipient_header = ", ".join(valid_recipients)
             override_tpl = (overrides_map or {}).get(service_name)
             subject, body = build_service_email_content(
                 service_name,
@@ -104,7 +106,7 @@ def send_service_emails(
             msg = EmailMessage()
             msg["Subject"] = subject
             msg["From"] = cfg["from_email"]
-            msg["To"] = recipient
+            msg["To"] = recipient_header
             msg.set_content(body)
             msg.add_attachment(
                 xlsx_bytes,
@@ -113,6 +115,6 @@ def send_service_emails(
                 filename=f"{clean_file_name(service_name)}.xlsx",
             )
             server.send_message(msg)
-            sent.append({"service_unit": service_name, "to": recipient, "count": len(grp)})
+            sent.append({"service_unit": service_name, "to": recipient_header, "count": len(grp)})
 
     return {"sent": sent, "skipped": skipped}

@@ -330,6 +330,27 @@ class TestExporter(unittest.TestCase):
         self.assertIn("fire_safety_conditional", csv_txt)
         self.assertIn(past_due, csv_txt)
 
+    def test_multi_recipient_eml_zip_and_deduplication(self) -> None:
+        contacts = {
+            "Fleet Dispatch": {
+                "manager_name": "Elena Ionescu",
+                "manager_email": "fleet.lead@example.com",
+                "extra_recipients": [
+                    {"name": "Ion Popescu", "email": "ion.popescu@example.com"},
+                    {"name": "Duplicate Lead", "email": "FLEET.LEAD@example.com"},
+                    {"name": "Maria Stan", "email": "maria.stan@example.com"},
+                ],
+            }
+        }
+        zbytes = export_service_eml_zip(self.campaign, self.items, self.track, contacts, lang="ro")
+        with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+            fleet_msg = BytesParser(policy=policy.default).parsebytes(zf.read("Fleet_Dispatch.eml"))
+        to_hdr = fleet_msg["To"]
+        self.assertEqual(
+            to_hdr,
+            "fleet.lead@example.com, ion.popescu@example.com, maria.stan@example.com",
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
