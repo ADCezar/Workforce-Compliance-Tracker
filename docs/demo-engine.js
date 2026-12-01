@@ -523,7 +523,13 @@
             const st = complianceState(it.snapshot_valid_until);
             styles.push({ 5: st === 'overdue' ? 3 : (st === 'due_30' ? 4 : 0) });
         });
-        return { rows, styles };
+        return {
+            rows,
+            styles,
+            centerCols: [0, 3, 4, 5, 6],
+            minWidths: { 0: 7, 1: 20, 2: 22, 3: 14, 4: 9, 5: 14, 6: 14, 7: 20, 8: 20 },
+            maxWidths: { 0: 8, 1: 26, 2: 28, 3: 15, 4: 11, 5: 15, 6: 15, 7: 22, 8: 22 }
+        };
     }
 
     const EMAIL_TEMPLATE_VARIABLES = [
@@ -1144,7 +1150,11 @@
                 const ts = e.records.traffic_safety || {};
                 rows.push([idx + 1, e.full_name, idx === 1 ? `  ${e.service_unit} ` : e.service_unit, mm.exam_date || '', mm.duration_months || '', mm.valid_until || '', mm.conditional ? 'Da' : 'Nu', mm.scheduled_date || '', e.national_id, ts.exam_date || '', ts.duration_months || '', ts.valid_until || '', e.notes, e.job_title, e.department, e.email, e.phone]);
             });
-            return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows }]);
+            return window.XlsxLite.writeXlsx([{
+                name: 'Master_Workforce',
+                rows,
+                centerCols: [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16]
+            }], { dateFormat: 'dd.mm.yyyy' });
         },
         buildSampleGenericCsv() {
             return [
@@ -1158,6 +1168,7 @@
             const st = loadState();
             const camp = this.getCampaign(cid);
             if (!camp) return null;
+            const dateFormat = lang === 'ro' ? 'dd.mm.yyyy' : 'yyyy-mm-dd';
             const tMeta = st.tracks.find(t => t.slug === camp.track_slug) || { slug: camp.track_slug, label_en: camp.track_slug, label_ro: camp.track_slug };
             if (kind === 'tracker_xlsx') {
                 const tLbl = lang === 'ro' ? (tMeta.slug === 'occupational_health' ? 'Aptitudine' : tMeta.label_ro) : tMeta.label_en;
@@ -1168,7 +1179,18 @@
                     const stVal = complianceState(it.snapshot_valid_until);
                     styles.push({ 5: stVal === 'overdue' ? 3 : (stVal === 'due_30' ? 4 : 0), 7: it.fa_status === 'fa_ok' ? 2 : 0 });
                 });
-                return { bytes: window.XlsxLite.writeXlsx([{ name: 'Tracker', rows, styles }]), filename: `scheduling_tracker_${cid}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+                return {
+                    bytes: window.XlsxLite.writeXlsx([{
+                        name: 'Tracker',
+                        rows,
+                        styles,
+                        centerCols: [0, 3, 4, 5, 6],
+                        minWidths: { 0: 7, 1: 20, 2: 22, 3: 14, 4: 8, 5: 14, 6: 14, 7: 20 },
+                        maxWidths: { 0: 8, 1: 26, 2: 28, 3: 15, 4: 10, 5: 15, 6: 15, 7: 24 }
+                    }], { dateFormat }),
+                    filename: `scheduling_tracker_${cid}.xlsx`,
+                    mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                };
             }
             const fallbackUnit = lang === 'ro' ? 'Nealocat' : 'Unassigned';
             const groups = {};
@@ -1176,7 +1198,7 @@
             if (kind === 'signoff_multisheet') {
                 const sheets = [{ name: lang === 'ro' ? 'Centralizator' : 'Master_List', ...makeSignoffRows(camp.items, tMeta, lang) }];
                 Object.keys(groups).sort().forEach(u => sheets.push({ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }));
-                return { bytes: window.XlsxLite.writeXlsx(sheets), filename: `signoff_multisheet_${cid}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
+                return { bytes: window.XlsxLite.writeXlsx(sheets, { dateFormat }), filename: `signoff_multisheet_${cid}.xlsx`, mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' };
             }
             if (kind === 'split_zip') {
                 const seen = new Set();
@@ -1189,7 +1211,7 @@
                         c += 1;
                     }
                     seen.add(fname.toLowerCase());
-                    return { name: fname, data: window.XlsxLite.writeXlsx([{ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }]) };
+                    return { name: fname, data: window.XlsxLite.writeXlsx([{ name: u, ...makeSignoffRows(groups[u], tMeta, lang) }], { dateFormat }) };
                 });
                 return { bytes: window.XlsxLite.buildZip(files), filename: `split_by_service_${cid}.zip`, mime: 'application/zip' };
             }
@@ -1206,7 +1228,7 @@
                         c += 1;
                     }
                     seen.add(emlName.toLowerCase());
-                    const xlsxBytes = window.XlsxLite.writeXlsx([{ name: p.service_unit, ...makeSignoffRows(grp, tMeta, lang) }]);
+                    const xlsxBytes = window.XlsxLite.writeXlsx([{ name: p.service_unit, ...makeSignoffRows(grp, tMeta, lang) }], { dateFormat });
                     const msg = buildEmlWithAttachment({
                         from: 'compliance@example.com',
                         to: p.to_emails || p.manager_email,
@@ -1224,6 +1246,7 @@
         exportMasterBytes(lang, employeesOverride = null) {
             const st = loadState();
             const ro = lang === 'ro';
+            const dateFormat = ro ? 'dd.mm.yyyy' : 'yyyy-mm-dd';
             const tracks = st.tracks || [];
             const slugs = tracks.map(t => t.slug);
             const hasDefaultPair = slugs.includes('occupational_health') && slugs.includes('traffic_safety');
@@ -1235,11 +1258,17 @@
                     ? ['Nr crt', 'Nume', 'Compartiment', 'Aptitudine', 'Durata', 'Valid', 'Cond.', 'Programare', 'Cnp', 'Siguranta', 'Durata', 'Valid', 'Observatii', 'Functie', 'Departament', 'Mail', 'Tel.']
                     : ['No.', 'Employee Name', 'Service Unit', 'Occupational Health', 'Duration (mo)', 'Valid Until', 'Conditional', 'Scheduled Date', 'National ID', 'Traffic Safety', 'Duration (mo)', 'Valid Until', 'Notes', 'Job Title', 'Division', 'Email', 'Phone'];
                 const extraMeta = [];
+                const extraCenterCols = [];
                 extraTracks.forEach(et => {
                     const lbl = ro ? (et.label_ro || et.label_en) : (et.label_en || et.slug);
-                    const validCol = hdr.length + 2;
+                    const baseIdx = hdr.length;
+                    const validCol = baseIdx + 2;
                     hdr.push(lbl, ro ? `${lbl} Durata` : `${lbl} Duration`, `${lbl} Valid`);
-                    if (et.has_conditional) hdr.push(`${lbl} Cond.`);
+                    extraCenterCols.push(baseIdx, baseIdx + 1, validCol);
+                    if (et.has_conditional) {
+                        hdr.push(`${lbl} Cond.`);
+                        extraCenterCols.push(baseIdx + 3);
+                    }
                     extraMeta.push({ et, validCol });
                 });
                 const rows = [hdr], styles = [[]];
@@ -1276,18 +1305,31 @@
                     rows.push(row);
                     styles.push(rowStyle);
                 });
-                return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows, styles }]);
+                return window.XlsxLite.writeXlsx([{
+                    name: 'Master_Workforce',
+                    rows,
+                    styles,
+                    centerCols: [0, 3, 4, 5, 6, 7, 8, 9, 10, 11, 16, ...extraCenterCols],
+                    minWidths: { 0: 7, 1: 18, 2: 20, 3: 14, 4: 8, 5: 14, 6: 8, 7: 14, 8: 15, 9: 14, 10: 8, 11: 14, 12: 18, 13: 16, 14: 18, 15: 20, 16: 13 },
+                    maxWidths: { 0: 8, 1: 22, 2: 24, 3: 15, 4: 9, 5: 15, 6: 9, 7: 15, 8: 16, 9: 15, 10: 9, 11: 15, 12: 24, 13: 20, 14: 22, 15: 24, 16: 15 }
+                }], { dateFormat });
             }
 
             const hdr = ro
                 ? ['Nr crt', 'Nume', 'Compartiment', 'Departament', 'Functie', 'Cnp', 'Mail', 'Tel.', 'Observatii']
                 : ['No.', 'Employee Name', 'Service Unit', 'Division', 'Job Title', 'National ID', 'Email', 'Phone', 'Notes'];
             const trMeta = [];
+            const customCenterCols = [0, 5, 7];
             tracks.forEach(tr => {
                 const lbl = ro ? (tr.label_ro || tr.label_en) : (tr.label_en || tr.slug);
-                const validCol = hdr.length + 2;
+                const baseIdx = hdr.length;
+                const validCol = baseIdx + 2;
                 hdr.push(lbl, ro ? 'Durata' : 'Duration (mo)', ro ? 'Valid' : 'Valid Until');
-                if (tr.has_conditional) hdr.push(`${lbl} Cond.`);
+                customCenterCols.push(baseIdx, baseIdx + 1, validCol);
+                if (tr.has_conditional) {
+                    hdr.push(`${lbl} Cond.`);
+                    customCenterCols.push(baseIdx + 3);
+                }
                 trMeta.push({ tr, validCol });
             });
             const rows = [hdr], styles = [[]];
@@ -1307,7 +1349,13 @@
                 rows.push(row);
                 styles.push(rowStyle);
             });
-            return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows, styles }]);
+            return window.XlsxLite.writeXlsx([{
+                name: 'Master_Workforce',
+                rows,
+                styles,
+                centerCols: customCenterCols,
+                minWidths: { 0: 7, 1: 18, 2: 20 }
+            }], { dateFormat });
         },
         getEmailTemplates(lang, cid = null) {
             const st = loadState();

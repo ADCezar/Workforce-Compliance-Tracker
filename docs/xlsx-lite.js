@@ -266,12 +266,12 @@
         return { sheets: sheetNames, selectedSheet: chosen.name, matrix };
     }
 
-    function buildStylesXml() {
-        // Style 0..4: default, Header, Green FA, Red Overdue, Amber Warn; 5..8: matching Date (dd.mm.yyyy) styles
+    function buildStylesXml(dateFormat = 'dd.mm.yyyy') {
+        // Style 0: Excel default; 1: Header; 2..7: Left/Center body (default, Green, Red, Amber); 8..11: Centered Date styles
         return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
   <numFmts count="1">
-    <numFmt numFmtId="164" formatCode="dd.mm.yyyy"/>
+    <numFmt numFmtId="164" formatCode="${escXml(dateFormat)}"/>
   </numFmts>
   <fonts count="5">
     <font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
@@ -293,13 +293,16 @@
     <border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom></border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="9">
-    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+  <cellXfs count="12">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
-    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="164" fontId="2" fillId="3" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="164" fontId="3" fillId="4" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="164" fontId="4" fillId="5" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
@@ -347,15 +350,19 @@
     function buildWorksheetXml(sheet) {
         const rows = sheet.rows || [];
         const styles = sheet.styles || [];
+        const centerSet = new Set(sheet.centerCols || [0]);
         const maxCols = rows.reduce((m, r) => Math.max(m, r.length), 1);
         const colWidths = Array.from({ length: maxCols }, (_, ci) => {
             let max = 10;
-            for (const r of rows) {
-                const len = String(r[ci] ?? '').length;
+            let hasDate = false;
+            for (let ri = 0; ri < rows.length; ri++) {
+                const raw = rows[ri][ci];
+                if (ri > 0 && isoDateToExcelSerial(raw) !== null) hasDate = true;
+                const len = String(raw ?? '').length;
                 if (len > max) max = len;
             }
             const cap = sheet.maxWidths?.[ci] || (maxCols >= 12 ? 22 : 28);
-            const floor = sheet.minWidths?.[ci] || 10;
+            const floor = Math.max(sheet.minWidths?.[ci] || 10, hasDate ? 14 : 10);
             return Math.min(cap, Math.max(floor, max + 3));
         });
 
@@ -364,25 +371,33 @@
             const rowStyles = styles[rIdx] || [];
             let maxLines = 1;
             for (let cIdx = 0; cIdx < maxCols; cIdx++) {
-                const lines = estimateWrappedLines(row[cIdx], colWidths[cIdx]);
+                const raw = row[cIdx];
+                const isDate = rIdx > 0 && isoDateToExcelSerial(raw) !== null;
+                const lines = isDate ? 1 : estimateWrappedLines(raw, colWidths[cIdx]);
                 if (lines > maxLines) maxLines = lines;
             }
             const rowHeight = rIdx === 0 ? Math.max(28, maxLines * 15 + 8) : Math.max(22, maxLines * 15 + 6);
-            const cellsXml = row.map((val, cIdx) => {
+            const cellsXml = Array.from({ length: maxCols }, (_, cIdx) => {
+                const val = cIdx < row.length ? row[cIdx] : '';
                 const ref = `${colLetters(cIdx)}${rIdx + 1}`;
-                const sIdx = rIdx === 0 ? 1 : (rowStyles[cIdx] ?? 0);
+                const hint = rowStyles[cIdx] ?? 0;
+                const isCenter = centerSet.has(cIdx);
+                if (rIdx === 0) {
+                    const txt = safeText(val == null ? '' : val);
+                    return `<c r="${ref}" t="inlineStr" s="1"><is><t>${escXml(txt)}</t></is></c>`;
+                }
                 if (typeof val === 'number' && Number.isFinite(val)) {
-                    return `<c r="${ref}" s="${sIdx}"><v>${val}</v></c>`;
+                    const bodyStyle = hint === 2 ? (isCenter ? 5 : 4) : (hint === 3 ? 6 : (hint === 4 ? 7 : (isCenter ? 3 : 2)));
+                    return `<c r="${ref}" s="${bodyStyle}"><v>${val}</v></c>`;
                 }
-                if (rIdx > 0) {
-                    const serial = isoDateToExcelSerial(val);
-                    if (serial !== null) {
-                        const dateStyle = sIdx === 2 ? 6 : (sIdx === 3 ? 7 : (sIdx === 4 ? 8 : 5));
-                        return `<c r="${ref}" s="${dateStyle}"><v>${serial}</v></c>`;
-                    }
+                const serial = isoDateToExcelSerial(val);
+                if (serial !== null) {
+                    const dateStyle = hint === 2 ? 9 : (hint === 3 ? 10 : (hint === 4 ? 11 : 8));
+                    return `<c r="${ref}" s="${dateStyle}"><v>${serial}</v></c>`;
                 }
+                const bodyStyle = hint === 2 ? (isCenter ? 5 : 4) : (hint === 3 ? 6 : (hint === 4 ? 7 : (isCenter ? 3 : 2)));
                 const txt = safeText(val == null ? '' : val);
-                return `<c r="${ref}" t="inlineStr" s="${sIdx}"><is><t>${escXml(txt)}</t></is></c>`;
+                return `<c r="${ref}" t="inlineStr" s="${bodyStyle}"><is><t>${escXml(txt)}</t></is></c>`;
             }).join('');
             return `<row r="${rIdx + 1}" ht="${rowHeight}" customHeight="1">${cellsXml}</row>`;
         }).join('');
@@ -396,12 +411,14 @@
 </worksheet>`;
     }
 
-    function writeXlsx(sheets) {
+    function writeXlsx(sheets, opts = {}) {
         const cleanSheets = sheets.map((s, idx) => ({
             name: String(s.name || `Sheet${idx + 1}`).replace(/[\\/?*\[\]:]/g, '').slice(0, 31) || `Sheet${idx + 1}`,
             rows: s.rows || [],
             styles: s.styles || [],
-            minWidths: s.minWidths || {}
+            centerCols: s.centerCols,
+            minWidths: s.minWidths || {},
+            maxWidths: s.maxWidths || {}
         }));
 
         const contentTypesOverrides = cleanSheets
@@ -431,7 +448,7 @@
                 name: 'xl/_rels/workbook.xml.rels',
                 data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${wbRels}<Relationship Id="rId${cleanSheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`
             },
-            { name: 'xl/styles.xml', data: buildStylesXml() }
+            { name: 'xl/styles.xml', data: buildStylesXml(opts.dateFormat || 'dd.mm.yyyy') }
         ];
 
         cleanSheets.forEach((s, i) => {
