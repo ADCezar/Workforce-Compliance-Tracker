@@ -270,6 +270,12 @@ def parse_contract_from_notes(notes: Any) -> Tuple[str, str]:
         return "ended", (f"Demisie: {end_dt}" if end_dt else "Demisie")
     if any(tok in norm for tok in ("pensionare", "pensionat", "retired")):
         return "ended", (f"Pensionare: {end_dt}" if end_dt else "Pensionare")
+    if any(tok in norm for tok in ("acordul partilor", "acord partilor")):
+        return "ended", (f"Acordul părților: {end_dt}" if end_dt else "Acordul părților")
+    if any(tok in norm for tok in ("concediere", "concediat", "dismissed")):
+        return "ended", (f"Concediere: {end_dt}" if end_dt else "Concediere")
+    if any(tok in norm for tok in ("expirare cim", "expirare contract")):
+        return "ended", (f"Expirare CIM: {end_dt}" if end_dt else "Expirare CIM")
 
     resume_re = r"(?:incet(?:are|eaza)\s+(?:suspendare(?:\s+cim)?|ccc|cfp|cm|detasare)|revine in activitate)"
     norm_no_resume = re.sub(resume_re, " ", norm)
@@ -283,6 +289,7 @@ def parse_contract_from_notes(notes: Any) -> Tuple[str, str]:
         "desfacere cim",
         "incetare",
         "incetat",
+        "lichidare",
         "terminated",
         "offboarded",
         "plecat",

@@ -37,6 +37,17 @@
         return s && /^[=+\-@]/.test(s) ? `'${s}` : s;
     }
 
+    function isoDateToExcelSerial(val) {
+        if (typeof val !== 'string') return null;
+        const m = val.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (!m) return null;
+        const y = Number(m[1]), mo = Number(m[2]), d = Number(m[3]);
+        if (y < 1900 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+        const dt = new Date(Date.UTC(y, mo - 1, d));
+        if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+        return Math.round((dt.getTime() - Date.UTC(1899, 11, 30)) / 86400000);
+    }
+
     function colLetters(idx) {
         let n = idx + 1;
         let out = '';
@@ -256,9 +267,12 @@
     }
 
     function buildStylesXml() {
-        // Style 0 = default, Style 1 = Header (slate dark fill + white bold), Style 2 = Green FA, Style 3 = Red Overdue, Style 4 = Amber Warn
+        // Style 0..4: default, Header, Green FA, Red Overdue, Amber Warn; 5..8: matching Date (dd.mm.yyyy) styles
         return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="1">
+    <numFmt numFmtId="164" formatCode="dd.mm.yyyy"/>
+  </numFmts>
   <fonts count="5">
     <font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>
     <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>
@@ -279,12 +293,16 @@
     <border><left style="thin"><color rgb="FFCBD5E1"/></left><right style="thin"><color rgb="FFCBD5E1"/></right><top style="thin"><color rgb="FFCBD5E1"/></top><bottom style="thin"><color rgb="FFCBD5E1"/></bottom></border>
   </borders>
   <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-  <cellXfs count="5">
+  <cellXfs count="9">
     <xf numFmtId="0" fontId="0" fillId="0" borderId="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="1" fillId="2" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="2" fillId="3" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="3" fillId="4" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
     <xf numFmtId="0" fontId="4" fillId="5" borderId="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="2" fillId="3" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="3" fillId="4" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="5" borderId="1" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
   </cellXfs>
 </styleSheet>`;
     }
@@ -356,6 +374,13 @@
                 if (typeof val === 'number' && Number.isFinite(val)) {
                     return `<c r="${ref}" s="${sIdx}"><v>${val}</v></c>`;
                 }
+                if (rIdx > 0) {
+                    const serial = isoDateToExcelSerial(val);
+                    if (serial !== null) {
+                        const dateStyle = sIdx === 2 ? 6 : (sIdx === 3 ? 7 : (sIdx === 4 ? 8 : 5));
+                        return `<c r="${ref}" s="${dateStyle}"><v>${serial}</v></c>`;
+                    }
+                }
                 const txt = safeText(val == null ? '' : val);
                 return `<c r="${ref}" t="inlineStr" s="${sIdx}"><is><t>${escXml(txt)}</t></is></c>`;
             }).join('');
@@ -367,6 +392,7 @@
   <sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>
   <cols>${colsXml}</cols>
   <sheetData>${rowsXml}</sheetData>
+  <autoFilter ref="A1:${colLetters(maxCols - 1)}${Math.max(1, rows.length)}"/>
 </worksheet>`;
     }
 

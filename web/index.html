@@ -3,7 +3,10 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="description" content="Multi-format HR &amp; occupational health compliance workbench with bi-monthly scheduling cycles, native Excel exports, and Outlook email drafts.">
+    <meta name="color-scheme" content="light dark">
     <title>Workforce Compliance &amp; Scheduling Workbench</title>
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M16 5l9 4v6c0 5.5-3.6 10.2-9 11.6C10.6 25.2 7 20.5 7 15V9l9-4z' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath d='M12 16l2.8 2.8L20.5 13' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -25,31 +28,31 @@
                 </div>
             </div>
 
-            <nav class="rail-nav" id="mainNav">
+            <nav class="rail-nav" id="mainNav" aria-label="Primary">
                 <button type="button" class="nav-item active" data-tab="overview">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>
                     <span data-i18n="navOverview">Overview</span>
                 </button>
                 <button type="button" class="nav-item" data-tab="employees">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7.5" cy="6.5" r="3"/><path d="M2.5 16c0-2.5 2.2-4.2 5-4.2s5 1.7 5 4.2"/><circle cx="14" cy="7.5" r="2.2"/><path d="M13.5 12c2.2.2 4 1.6 4 3.8"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7.5" cy="6.5" r="3"/><path d="M2.5 16c0-2.5 2.2-4.2 5-4.2s5 1.7 5 4.2"/><circle cx="14" cy="7.5" r="2.2"/><path d="M13.5 12c2.2.2 4 1.6 4 3.8"/></svg>
                     <span data-i18n="navEmployees">Employees</span>
                     <span class="nav-pill" id="navEmpCount">0</span>
                 </button>
                 <button type="button" class="nav-item" data-tab="campaigns">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg>
                     <span data-i18n="navCampaigns">Scheduling Cycles</span>
                     <span class="nav-pill pill-warn hidden" id="navUrgentBadge">0</span>
                 </button>
                 <button type="button" class="nav-item" data-tab="import">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 13V3m0 0l-3.5 3.5M10 3l3.5 3.5"/><path d="M3 13.5v2A1.5 1.5 0 004.5 17h11a1.5 1.5 0 001.5-1.5v-2"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 13V3m0 0l-3.5 3.5M10 3l3.5 3.5"/><path d="M3 13.5v2A1.5 1.5 0 004.5 17h11a1.5 1.5 0 001.5-1.5v-2"/></svg>
                     <span data-i18n="navImport">Smart Import</span>
                 </button>
                 <button type="button" class="nav-item" data-tab="dispatch">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M3 5.5l7 5 7-5"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M3 5.5l7 5 7-5"/></svg>
                     <span data-i18n="navDispatch">Service Dispatch</span>
                 </button>
                 <button type="button" class="nav-item" data-tab="tracks">
-                    <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h12M4 10h12M4 14h8"/><circle cx="15" cy="14" r="2"/></svg>
+                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h12M4 10h12M4 14h8"/><circle cx="15" cy="14" r="2"/></svg>
                     <span data-i18n="navTracks">Tracks &amp; Audit</span>
                 </button>
             </nav>
@@ -71,7 +74,7 @@
             <header class="topbar">
                 <div class="topbar-left">
                     <button type="button" class="btn-icon mobile-only" id="mobileNavBtn" aria-label="Menu">
-                        <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
+                        <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 5h14M3 10h14M3 15h14"/></svg>
                     </button>
                     <div>
                         <h1 id="viewTitle" data-i18n="navOverview">Overview</h1>
@@ -85,8 +88,8 @@
                         <button type="button" class="seg-btn" data-lang="ro">RO</button>
                     </div>
                     <button type="button" class="btn btn-outline btn-sm" id="themeToggleBtn" title="Toggle Light / Dark theme">
-                        <svg id="themeIconMoon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16.5 12.2A7 7 0 017.8 3.5a7 7 0 108.7 8.7z"/></svg>
-                        <svg id="themeIconSun" class="hidden" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M3.5 10H1.5M18.5 10h-2M5 5l-1.4-1.4M16.4 16.4L15 15M15 5l1.4-1.4M3.6 16.4L5 15"/></svg>
+                        <svg aria-hidden="true" id="themeIconMoon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16.5 12.2A7 7 0 017.8 3.5a7 7 0 108.7 8.7z"/></svg>
+                        <svg aria-hidden="true" id="themeIconSun" class="hidden" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="10" cy="10" r="3.5"/><path d="M10 2v2M10 16v2M3.5 10H1.5M18.5 10h-2M5 5l-1.4-1.4M16.4 16.4L15 15M15 5l1.4-1.4M3.6 16.4L5 15"/></svg>
                         <span id="themeToggleLabel">Dark</span>
                     </button>
                     <button type="button" class="btn btn-outline btn-sm" id="topNewCampaignBtn" data-i18n="btnNewCampaign">+ New Cycle</button>
@@ -95,7 +98,7 @@
             </header>
 
             <!-- Toast Banner -->
-            <div class="toast hidden" id="toastBanner"></div>
+            <div class="toast hidden" id="toastBanner" role="status" aria-live="polite"></div>
 
             <!-- Hosted Demo Info Banner (shown only when running serverless on GitHub Pages) -->
             <div class="demo-notice hidden" id="hostedDemoNotice">
@@ -107,26 +110,26 @@
                 <!-- View 1: Overview -->
                 <section class="tab-panel active" id="tab-overview">
                     <div class="kpi-grid">
-                        <div class="kpi-card">
+                        <button type="button" class="kpi-card kpi-primary" data-kpi-filter="active">
                             <span class="kpi-label" data-i18n="kpiActiveStaff">ACTIVE WORKFORCE</span>
                             <strong class="kpi-value" id="kpiActive">0</strong>
                             <span class="kpi-meta" id="kpiInactiveMeta">0 suspended / ended</span>
-                        </div>
-                        <div class="kpi-card kpi-danger">
+                        </button>
+                        <button type="button" class="kpi-card kpi-danger" data-kpi-filter="overdue">
                             <span class="kpi-label" data-i18n="kpiOverdue">OVERDUE CHECKUPS</span>
                             <strong class="kpi-value" id="kpiOverdue">0</strong>
                             <span class="kpi-meta" data-i18n="kpiOverdueMeta">Requires immediate booking</span>
-                        </div>
-                        <div class="kpi-card kpi-warn">
+                        </button>
+                        <button type="button" class="kpi-card kpi-warn" data-kpi-filter="due_30">
                             <span class="kpi-label" data-i18n="kpiDue30">DUE WITHIN 30 DAYS</span>
                             <strong class="kpi-value" id="kpiDue30">0</strong>
                             <span class="kpi-meta" id="kpiDue60Meta">+0 due in 31–60d</span>
-                        </div>
-                        <div class="kpi-card kpi-success">
+                        </button>
+                        <button type="button" class="kpi-card kpi-success" data-kpi-filter="valid">
                             <span class="kpi-label" data-i18n="kpiCompliant">VALID / COMPLIANT</span>
                             <strong class="kpi-value" id="kpiValid">0</strong>
                             <span class="kpi-meta" id="kpiCampaignsMeta">0 active cycle(s)</span>
-                        </div>
+                        </button>
                     </div>
 
                     <div class="two-col-grid">
@@ -158,14 +161,14 @@
                             <table class="data-table">
                                 <thead>
                                     <tr>
-                                        <th data-i18n="colServiceUnit">Service Unit</th>
-                                        <th data-i18n="colDivision">Division</th>
-                                        <th data-i18n="colStaff">Headcount</th>
-                                        <th data-i18n="colOverdue">Overdue</th>
-                                        <th data-i18n="colDue30">≤ 30d</th>
-                                        <th data-i18n="colDue60">31–60d</th>
-                                        <th data-i18n="colShortCycle">3/6-Mo Re-eval</th>
-                                        <th data-i18n="colValidCount">Valid</th>
+                                        <th scope="col" data-i18n="colServiceUnit">Service Unit</th>
+                                        <th scope="col" data-i18n="colDivision">Division</th>
+                                        <th scope="col" data-i18n="colStaff">Headcount</th>
+                                        <th scope="col" data-i18n="colOverdue">Overdue</th>
+                                        <th scope="col" data-i18n="colDue30">≤ 30d</th>
+                                        <th scope="col" data-i18n="colDue60">31–60d</th>
+                                        <th scope="col" data-i18n="colShortCycle">3/6-Mo Re-eval</th>
+                                        <th scope="col" data-i18n="colValidCount">Valid</th>
                                     </tr>
                                 </thead>
                                 <tbody id="heatmapTableBody"></tbody>
@@ -177,22 +180,26 @@
                 <!-- View 2: Employees Master Directory -->
                 <section class="tab-panel" id="tab-employees">
                     <div class="card filter-card">
-                        <div class="filter-bar">
-                            <input type="text" id="empSearchInput" class="input search-input" data-i18n-placeholder="phSearchEmp" placeholder="Search name, unit, role, email, notes...">
-                            <select id="empDeptFilter" class="input"></select>
-                            <select id="empUnitFilter" class="input"></select>
-                            <select id="empTrackFilter" class="input"></select>
-                            <select id="empStateFilter" class="input"></select>
-                            <select id="empDurationFilter" class="input"></select>
-                            <select id="empContractFilter" class="input"></select>
-                        </div>
+                        <search class="filter-bar">
+                            <input type="search" id="empSearchInput" name="emp_search" class="input search-input" aria-label="Search employees" data-i18n-placeholder="phSearchEmp" placeholder="Search name, unit, role, email, notes..." autocomplete="off">
+                            <select id="empDeptFilter" name="emp_dept" class="input" aria-label="Filter by division"></select>
+                            <select id="empUnitFilter" name="emp_unit" class="input" aria-label="Filter by service unit"></select>
+                            <select id="empTrackFilter" name="emp_track" class="input" aria-label="Filter by track"></select>
+                            <select id="empStateFilter" name="emp_state" class="input" aria-label="Filter by compliance state"></select>
+                            <select id="empDurationFilter" name="emp_duration" class="input" aria-label="Filter by duration"></select>
+                            <select id="empContractFilter" name="emp_contract" class="input" aria-label="Filter by contract status"></select>
+                        </search>
                         <div class="toolbar-row">
-                            <label class="checkbox-label">
-                                <input type="checkbox" id="toggleShowCnp">
-                                <span data-i18n="lblShowCnp">Reveal full CNP</span>
-                            </label>
                             <div class="btn-group">
-                                <button type="button" class="btn btn-outline btn-sm" id="clearEmpFiltersBtn" data-i18n="btnClearFilters">Clear Filters</button>
+                                <label class="checkbox-label">
+                                    <input type="checkbox" id="toggleShowCnp" name="show_full_cnp">
+                                    <span data-i18n="lblShowCnp">Reveal full CNP</span>
+                                </label>
+                                <span class="badge badge-due_60" id="empFilterCountBadge">0 / 0</span>
+                            </div>
+                            <div class="btn-group wrap">
+                                <button type="button" class="btn btn-outline btn-sm" id="clearEmpFiltersBtn" data-i18n="btnClearFilters">✕ Clear Filters</button>
+                                <button type="button" class="btn btn-primary btn-sm" id="exportFilteredXlsxBtn" data-i18n="btnExportFiltered">Export Filtered (.xlsx)</button>
                                 <button type="button" class="btn btn-outline btn-sm" id="exportMasterXlsxBtn">Master .xlsx</button>
                                 <button type="button" class="btn btn-outline btn-sm" id="exportMasterCsvBtn">CSV</button>
                                 <button type="button" class="btn btn-outline btn-sm" id="exportMasterJsonBtn">JSON</button>
@@ -216,7 +223,7 @@
                         <div class="campaign-header">
                             <div class="campaign-select-group">
                                 <label class="small muted" for="campaignSelect" data-i18n="lblActiveCycle">Active Scheduling Cycle</label>
-                                <select id="campaignSelect" class="input"></select>
+                                <select id="campaignSelect" name="active_campaign" class="input"></select>
                             </div>
                             <div class="btn-group wrap">
                                 <button type="button" class="btn btn-primary btn-sm" id="campNewBtn" data-i18n="btnNewCampaign">+ New Cycle</button>
@@ -238,24 +245,24 @@
                     <div class="card">
                         <div class="bulk-bar">
                             <span class="small strong" data-i18n="lblBulkAction">Bulk Update Cycle:</span>
-                            <select id="campBulkUnit" class="input input-sm"></select>
-                            <input type="date" id="campBulkDate" class="input input-sm">
-                            <select id="campBulkFa" class="input input-sm"></select>
+                            <select id="campBulkUnit" name="camp_bulk_unit" class="input input-sm" aria-label="Bulk service unit filter"></select>
+                            <input type="date" id="campBulkDate" name="camp_bulk_date" class="input input-sm" aria-label="Bulk scheduled date">
+                            <select id="campBulkFa" name="camp_bulk_fa" class="input input-sm" aria-label="Bulk FA status"></select>
                             <button type="button" class="btn btn-outline btn-sm" id="campBulkApplyBtn" data-i18n="btnApplyBulk">Apply Bulk</button>
                         </div>
                         <div class="table-wrap">
                             <table class="data-table">
                                 <thead>
                                     <tr>
-                                        <th>#</th>
-                                        <th data-i18n="colEmpName">Employee Name</th>
-                                        <th data-i18n="colServiceUnit">Service Unit</th>
-                                        <th data-i18n="colLastExam">Last Exam</th>
-                                        <th data-i18n="colDuration">Dur.</th>
-                                        <th data-i18n="colValidUntil">Valid Until</th>
-                                        <th data-i18n="colScheduled">Scheduled (Programare)</th>
-                                        <th data-i18n="colFaStatus">FA Status</th>
-                                        <th data-i18n="colNotes">FA Note</th>
+                                        <th scope="col">#</th>
+                                        <th scope="col" data-i18n="colEmpName">Employee Name</th>
+                                        <th scope="col" data-i18n="colServiceUnit">Service Unit</th>
+                                        <th scope="col" data-i18n="colLastExam">Last Exam</th>
+                                        <th scope="col" data-i18n="colDuration">Dur.</th>
+                                        <th scope="col" data-i18n="colValidUntil">Valid Until</th>
+                                        <th scope="col" data-i18n="colScheduled">Scheduled (Programare)</th>
+                                        <th scope="col" data-i18n="colFaStatus">FA Status</th>
+                                        <th scope="col" data-i18n="colNotes">FA Note</th>
                                     </tr>
                                 </thead>
                                 <tbody id="campaignItemsBody"></tbody>
@@ -275,8 +282,8 @@
                         </div>
 
                         <div class="dropzone" id="importDropzone">
-                            <input type="file" id="importFileInput" accept=".xlsx,.xlsm,.csv,.tsv,.json,.db,.sqlite,.sqlite3" class="hidden">
-                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+                            <input type="file" id="importFileInput" name="import_file" aria-label="Select spreadsheet or database file" accept=".xlsx,.xlsm,.csv,.tsv,.json,.db,.sqlite,.sqlite3" class="hidden">
+                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
                             <strong data-i18n="dropTitle">Click to select file or drag &amp; drop here</strong>
                             <span class="small muted">.xlsx · .csv · .tsv · .json · .sqlite/.db</span>
                         </div>
@@ -297,8 +304,8 @@
                                     <div class="hygiene-strip" id="importHygieneStrip"></div>
                                 </div>
                                 <div class="btn-group">
-                                    <select id="importSheetSelect" class="input input-sm hidden"></select>
-                                    <select id="importSavedPresetSelect" class="input input-sm"></select>
+                                    <select id="importSheetSelect" name="import_sheet" class="input input-sm hidden" aria-label="Select workbook sheet or table"></select>
+                                    <select id="importSavedPresetSelect" name="import_preset" class="input input-sm" aria-label="Saved column mapping preset"></select>
                                 </div>
                             </div>
 
@@ -306,11 +313,11 @@
                                 <table class="data-table">
                                     <thead>
                                         <tr>
-                                            <th>#</th>
-                                            <th data-i18n="colSourceHeader">Source Header</th>
-                                            <th data-i18n="colSampleValues">Sample Values</th>
-                                            <th data-i18n="colDetection">Detection</th>
-                                            <th data-i18n="colMappedTarget">Mapped Target Field</th>
+                                            <th scope="col">#</th>
+                                            <th scope="col" data-i18n="colSourceHeader">Source Header</th>
+                                            <th scope="col" data-i18n="colSampleValues">Sample Values</th>
+                                            <th scope="col" data-i18n="colDetection">Detection</th>
+                                            <th scope="col" data-i18n="colMappedTarget">Mapped Target Field</th>
                                         </tr>
                                     </thead>
                                     <tbody id="importMappingBody"></tbody>
@@ -319,11 +326,11 @@
 
                             <div class="import-commit-bar">
                                 <div class="commit-options">
-                                    <select id="importModeSelect" class="input input-sm">
+                                    <select id="importModeSelect" name="import_mode" class="input input-sm" aria-label="Import merge mode">
                                         <option value="replace" data-i18n="optReplaceDb">Replace current workspace DB</option>
                                         <option value="merge" data-i18n="optMergeDb">Merge / update by CNP or Name+Unit</option>
                                     </select>
-                                    <input type="text" id="importPresetName" class="input input-sm" data-i18n-placeholder="phSavePreset" placeholder="Optional: save mapping preset name">
+                                    <input type="text" id="importPresetName" name="import_preset_name" class="input input-sm" aria-label="Mapping preset name" data-i18n-placeholder="phSavePreset" placeholder="Optional: save mapping preset name">
                                 </div>
                                 <button type="button" class="btn btn-primary" id="commitImportBtn" data-i18n="btnCommitImport">Clean &amp; Import Records</button>
                             </div>
@@ -351,14 +358,36 @@
                             <table class="data-table">
                                 <thead>
                                     <tr>
-                                        <th data-i18n="colServiceUnit">Service Unit</th>
-                                        <th data-i18n="colManagerName">Unit Manager Name</th>
-                                        <th data-i18n="colManagerEmail">Manager Email</th>
-                                        <th data-i18n="colAction">Action</th>
+                                        <th scope="col" data-i18n="colServiceUnit">Service Unit</th>
+                                        <th scope="col" data-i18n="colManagerName">Unit Manager Name</th>
+                                        <th scope="col" data-i18n="colManagerEmail">Manager Email</th>
+                                        <th scope="col" data-i18n="colAction">Action</th>
                                     </tr>
                                 </thead>
                                 <tbody id="contactsTableBody"></tbody>
                             </table>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h3 data-i18n="globalEmailTplTitle">Global Email Template (All Service Units)</h3>
+                                <p class="muted small" data-i18n="globalEmailTplHint">Applies to all departments and downloaded .eml drafts unless customized below. Click any variable chip to insert it.</p>
+                            </div>
+                            <div class="btn-group wrap">
+                                <button type="button" class="btn btn-outline btn-sm" id="resetGlobalEmailTplBtn" data-i18n="btnResetDefaultTpl">Reset Default</button>
+                                <button type="button" class="btn btn-primary btn-sm" id="saveGlobalEmailTplBtn" data-i18n="btnSaveGlobalTpl">Save Global Template</button>
+                            </div>
+                        </div>
+                        <div class="var-chips" id="emailVarChips"></div>
+                        <div class="field" style="margin-top:10px;">
+                            <label for="globalEmailSubject" data-i18n="lblEmailSubjectTpl">Email Subject</label>
+                            <input type="text" id="globalEmailSubject" name="global_email_subject" class="input">
+                        </div>
+                        <div class="field" style="margin-top:8px;">
+                            <label for="globalEmailBody" data-i18n="lblEmailBodyTpl">Email Body</label>
+                            <textarea id="globalEmailBody" name="global_email_body" class="input template-textarea" rows="8"></textarea>
                         </div>
                     </div>
 
@@ -389,13 +418,13 @@
                             <form id="addTrackForm" class="track-form">
                                 <h4 data-i18n="addTrackTitle">Add Custom Compliance Track (SSM / PSI / Certs)</h4>
                                 <div class="form-row-3">
-                                    <input type="text" id="newTrackEn" class="input input-sm" required placeholder="English Name (e.g. Fire Safety)">
-                                    <input type="text" id="newTrackRo" class="input input-sm" required placeholder="Romanian Name (e.g. Instructaj PSI)">
-                                    <input type="color" id="newTrackColor" class="input input-color" value="#059669" title="Track accent color">
+                                    <input type="text" id="newTrackEn" name="track_en" class="input input-sm" aria-label="English track name" required placeholder="English Name (e.g. Fire Safety)">
+                                    <input type="text" id="newTrackRo" name="track_ro" class="input input-sm" aria-label="Romanian track name" required placeholder="Romanian Name (e.g. Instructaj PSI)">
+                                    <input type="color" id="newTrackColor" name="track_color" class="input input-color" aria-label="Track accent color" value="#059669" title="Track accent color">
                                 </div>
                                 <div class="toolbar-row">
                                     <label class="checkbox-label">
-                                        <input type="checkbox" id="newTrackCond">
+                                        <input type="checkbox" id="newTrackCond" name="track_conditional">
                                         <span data-i18n="lblTrackCond">Supports Conditional flag (Cond.)</span>
                                     </label>
                                     <button type="submit" class="btn btn-primary btn-sm" data-i18n="btnAddTrack">Add Track</button>
@@ -421,23 +450,23 @@
 
     <!-- Modal: New Scheduling Cycle -->
     <div class="modal-backdrop hidden" id="campaignModal">
-        <div class="modal">
+        <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalCampaignTitleHeading">
             <div class="modal-head">
-                <h2 data-i18n="modalCampaignTitle">Create Scheduling Cycle</h2>
-                <button type="button" class="btn-icon" id="closeCampaignModalBtn">✕</button>
+                <h2 id="modalCampaignTitleHeading" data-i18n="modalCampaignTitle">Create Scheduling Cycle</h2>
+                <button type="button" class="btn-icon" id="closeCampaignModalBtn" aria-label="Close">✕</button>
             </div>
             <form id="campaignForm" class="modal-body">
                 <div class="field">
                     <label for="campNameInput" data-i18n="lblCycleName">Cycle Name</label>
-                    <input type="text" id="campNameInput" class="input" required placeholder="e.g. Dec-Jan Occupational Health">
+                    <input type="text" id="campNameInput" name="campaign_name" class="input" required placeholder="e.g. Dec-Jan Occupational Health">
                 </div>
                 <div class="form-row-2">
                     <div class="field">
                         <label for="campTrackSelect" data-i18n="lblCycleTrack">Compliance Track</label>
-                        <select id="campTrackSelect" class="input"></select>
+                        <select id="campTrackSelect" name="campaign_track" class="input"></select>
                     </div>
                     <div class="field">
-                        <label data-i18n="lblQuickWindow">Quick Expiry Window</label>
+                        <span class="field-label" data-i18n="lblQuickWindow">Quick Expiry Window</span>
                         <div class="btn-group">
                             <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="30">≤ 30d</button>
                             <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="62" data-i18n="btnBiMonthly">Bi-Monthly</button>
@@ -448,20 +477,20 @@
                 <div class="form-row-2">
                     <div class="field">
                         <label for="campFromInput" data-i18n="lblDateFrom">Window From</label>
-                        <input type="date" id="campFromInput" class="input" required>
+                        <input type="date" id="campFromInput" name="campaign_from" class="input" required>
                     </div>
                     <div class="field">
                         <label for="campToInput" data-i18n="lblDateTo">Expiring Up To</label>
-                        <input type="date" id="campToInput" class="input" required>
+                        <input type="date" id="campToInput" name="campaign_to" class="input" required>
                     </div>
                 </div>
                 <div class="form-row-2">
                     <label class="checkbox-label">
-                        <input type="checkbox" id="campIncludeOverdue" checked>
+                        <input type="checkbox" id="campIncludeOverdue" name="include_overdue">
                         <span data-i18n="lblIncOverdue">Include already overdue employees</span>
                     </label>
                     <label class="checkbox-label">
-                        <input type="checkbox" id="campExcludeInactive" checked>
+                        <input type="checkbox" id="campExcludeInactive" name="exclude_inactive" checked>
                         <span data-i18n="lblExcInactive">Exclude suspended / ended contracts</span>
                     </label>
                 </div>
@@ -476,62 +505,84 @@
 
     <!-- Slide-Over Drawer: Add / Edit Employee -->
     <div class="drawer-backdrop hidden" id="empDrawerBackdrop"></div>
-    <aside class="drawer hidden" id="empDrawer">
+    <aside class="drawer hidden" id="empDrawer" role="dialog" aria-modal="true" aria-labelledby="empDrawerTitle">
         <div class="drawer-head">
             <h2 id="empDrawerTitle" data-i18n="drawerAddEmp">Add Employee</h2>
-            <button type="button" class="btn-icon" id="closeEmpDrawerBtn">✕</button>
+            <button type="button" class="btn-icon" id="closeEmpDrawerBtn" aria-label="Close">✕</button>
         </div>
         <form id="empForm" class="drawer-body">
             <input type="hidden" id="empEditId">
             <div class="form-row-2">
                 <div class="field">
                     <label for="empNameInput" data-i18n="colEmpName">Employee Name</label>
-                    <input type="text" id="empNameInput" class="input" required>
+                    <input type="text" id="empNameInput" name="full_name" class="input" autocomplete="name" required>
                 </div>
                 <div class="field">
                     <label for="empCnpInput">CNP / National ID</label>
-                    <input type="text" id="empCnpInput" class="input" placeholder="13 digits (optional)">
+                    <input type="text" id="empCnpInput" name="national_id" class="input" inputmode="numeric" aria-describedby="empCnpLiveHint" data-i18n-placeholder="phCnp" placeholder="13 digits (optional)">
                     <span class="small muted" id="empCnpLiveHint"></span>
                 </div>
             </div>
             <div class="form-row-2">
                 <div class="field">
                     <label for="empUnitInput" data-i18n="colServiceUnit">Service Unit</label>
-                    <input type="text" id="empUnitInput" class="input">
+                    <input type="text" id="empUnitInput" name="service_unit" class="input" list="datalistServiceUnits" autocomplete="off">
                 </div>
                 <div class="field">
                     <label for="empDeptInput" data-i18n="colDivision">Division</label>
-                    <input type="text" id="empDeptInput" class="input">
+                    <input type="text" id="empDeptInput" name="department" class="input" list="datalistDepartments" autocomplete="off">
                 </div>
             </div>
             <div class="form-row-2">
                 <div class="field">
                     <label for="empRoleInput" data-i18n="colJobTitle">Job Title</label>
-                    <input type="text" id="empRoleInput" class="input">
+                    <input type="text" id="empRoleInput" name="job_title" class="input" list="datalistJobTitles" autocomplete="off">
                 </div>
                 <div class="field">
                     <label for="empContractSelect" data-i18n="colContract">Contract Status</label>
-                    <select id="empContractSelect" class="input">
+                    <select id="empContractSelect" name="contract_status" class="input">
                         <option value="active">Active</option>
                         <option value="suspended">Suspended (CM / CCC)</option>
                         <option value="ended">Ended</option>
                     </select>
                 </div>
             </div>
+            <div id="empSuspensionPanel" class="suspension-panel hidden">
+                <div class="field">
+                    <label for="empSuspReason" id="empSuspReasonLabel" data-i18n="lblSuspReason">Suspension / End Reason</label>
+                    <input type="text" id="empSuspReason" name="suspension_reason" class="input input-sm" list="datalistSuspReasons" data-i18n-placeholder="phSuspReason" placeholder="e.g. CCC, CM, CFP, Temporarily Unfit..." autocomplete="off">
+                </div>
+                <div class="form-row-2">
+                    <div class="field" id="empSuspFromWrap">
+                        <label for="empSuspFrom" data-i18n="lblSuspFrom">From Date (optional)</label>
+                        <input type="date" id="empSuspFrom" name="suspension_from" class="input input-sm">
+                    </div>
+                    <div class="field">
+                        <label for="empSuspUntil" id="empSuspUntilLabel" data-i18n="lblSuspUntil">Until / Return Date (optional)</label>
+                        <input type="date" id="empSuspUntil" name="suspension_until" class="input input-sm">
+                    </div>
+                </div>
+            </div>
             <div class="form-row-2">
                 <div class="field">
                     <label for="empEmailInput">Email</label>
-                    <input type="email" id="empEmailInput" class="input">
+                    <input type="email" id="empEmailInput" name="email" class="input" autocomplete="email">
                 </div>
                 <div class="field">
                     <label for="empPhoneInput" data-i18n="colPhone">Phone</label>
-                    <input type="text" id="empPhoneInput" class="input">
+                    <input type="text" id="empPhoneInput" name="phone" class="input" inputmode="tel" autocomplete="tel">
                 </div>
             </div>
             <div class="field">
                 <label for="empNotesInput" data-i18n="colRemarks">Observations / Suspension Notes</label>
-                <input type="text" id="empNotesInput" class="input" placeholder="Optional remarks">
+                <input type="text" id="empNotesInput" name="notes" class="input" aria-describedby="empContractLiveHint" data-i18n-placeholder="phNotes" placeholder="Optional remarks, suspension or termination notes">
+                <span class="small muted" id="empContractLiveHint"></span>
             </div>
+            <datalist id="datalistServiceUnits"></datalist>
+            <datalist id="datalistDepartments"></datalist>
+            <datalist id="datalistJobTitles"></datalist>
+            <datalist id="datalistSuspReasons"></datalist>
+            <datalist id="datalistEndedReasons"></datalist>
 
             <div class="drawer-divider" data-i18n="lblTrackRecords">Compliance Track Records</div>
             <div id="empTrackFields" class="track-fields-stack"></div>

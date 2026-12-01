@@ -86,6 +86,9 @@ class TestDatesAndCnp(unittest.TestCase):
         )
         self.assertEqual(parse_contract_from_notes("DECEDAT"), ("ended", "Decedat"))
         self.assertEqual(parse_contract_from_notes("PENSIONARE"), ("ended", "Pensionare"))
+        self.assertEqual(parse_contract_from_notes("Acordul părților 10.06.2026"), ("ended", "Acordul părților: 10.06.2026"))
+        self.assertEqual(parse_contract_from_notes("Concediere 01.05.2026"), ("ended", "Concediere: 01.05.2026"))
+        self.assertEqual(parse_contract_from_notes("Expirare CIM 30.09.2026"), ("ended", "Expirare CIM: 30.09.2026"))
         self.assertEqual(parse_contract_from_notes("INAPT TEMPORAR"), ("suspended", "Inapt temporar"))
         self.assertEqual(parse_contract_from_notes("DETAȘARE 24.11.2025 până la data de 23.11.2026"), ("active", "Detașat: 24.11.2025"))
         self.assertEqual(

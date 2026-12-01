@@ -59,7 +59,7 @@ Replaces ad-hoc monthly folders and temporary filtering sheets:
 - **Service Directory Maintenance:** Replacing a database automatically wipes stale demo contacts, and **Prune Unused Units** / per-row deletion keeps `Service Dispatch` synced solely to active departments.
 
 ### 4. Automated Excel Splitters & Outlook `.eml` Dispatch (`engine/exporter.py`)
-Eliminates manual formatting and the legacy `SplitByServiceSheetsAndFiles` VBA macro with 4 structured, formula-injection-safe (`=`, `+`, `-`, `@` neutralized) exports in either **English** or **Romanian** — rendered with wrapped text cells (`wrap_text` / `wrapText="1"`), compact screen/print column widths, and dynamic row heights across both server-side OpenPyXL and browser-side `xlsx-lite.js`:
+Eliminates manual formatting and the legacy `SplitByServiceSheetsAndFiles` VBA macro with 4 structured, formula-injection-safe (`=`, `+`, `-`, `@` neutralized) exports in either **English** or **Romanian** — written with **native Excel dates** (`dd.mm.yyyy` / `yyyy-mm-dd` enabling Excel's Year → Month → Day Date Filters), automatic header **AutoFilter**, **Export Filtered (.xlsx)** subsets from the Employees directory, editable **Global + per-service Email Draft templates** (`{{compartiment}}`, `{{sef_serviciu}}`, `{{numar_salariati}}`, `{{perioada}}`, `{{lista_salariati}}`, etc.), wrapped text cells (`wrap_text` / `wrapText="1"`), compact screen/print column widths, and dynamic row heights across both server-side OpenPyXL and browser-side `xlsx-lite.js`:
 
 | Export Button | Generated Artifact | Replaces Manual Step |
 | :--- | :--- | :--- |
@@ -171,7 +171,7 @@ SMTP_USE_TLS=true
 python -m unittest discover -s tests -v
 ```
 
-Covers date/month-end/leap-year math, Romanian CNP checksum validation, multi-format `.xlsx`/`.csv`/`.json`/`.sqlite` loading, positional duplicate-header resolution, VBA-parity `.xlsx`/`.zip`/`.eml` generation (with wrapped cells, dynamic row heights, and formula-injection protection), out-of-repo default SQLite storage isolation + `.gitignore` rules, and live HTTP REST API workflows.
+Covers **26 unit & HTTP integration tests**: date/month-end/leap-year math, Romanian CNP checksum validation, contract status & termination auto-detection (`Acordul părților`, `Concediere`, `Expirare CIM`, `CCC`/`CM`/`CFP`), multi-format `.xlsx`/`.csv`/`.json`/`.sqlite` loading, positional duplicate-header resolution, VBA-parity `.xlsx`/`.zip`/`.eml` generation (native Excel dates & AutoFilter, wrapped cells, dynamic row heights, dynamic email variable substitution, formula-injection protection), filtered employee export, out-of-repo default SQLite storage isolation + `.gitignore` rules, and live HTTP REST API workflows.
 
 ---
 

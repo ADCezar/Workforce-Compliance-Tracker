@@ -7,6 +7,7 @@ import io
 import math
 import re
 import zipfile
+from datetime import date, datetime
 from email.message import EmailMessage
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
@@ -14,7 +15,7 @@ import openpyxl
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-from engine.dates_and_cnp import clean_whitespace, compliance_state
+from engine.dates_and_cnp import clean_whitespace, compliance_state, parse_date
 
 _HEADER_FILL = PatternFill("solid", fgColor="1E293B")
 _HEADER_FONT = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
@@ -59,6 +60,20 @@ def safe_excel_text(val: Any) -> Any:
     if s and s[0] in ("=", "+", "-", "@"):
         return f"'{s}"
     return s
+
+
+def _excel_date(val: Any) -> Any:
+    """Convert date/ISO string values into native datetime.date objects for Excel filtering."""
+    if val is None or val == "":
+        return ""
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    iso = parse_date(val)
+    if iso:
+        return date.fromisoformat(iso)
+    return safe_excel_text(val)
 
 
 def clean_sheet_name(raw_name: str, used_names: Optional[Set[str]] = None) -> str:
@@ -133,6 +148,8 @@ def _style_worksheet(
     default_max_width: int = 28,
     center_cols: Optional[Set[int]] = None,
     landscape: bool = False,
+    date_format: str = "yyyy-mm-dd",
+    enable_autofilter: bool = True,
 ) -> None:
     ws.freeze_panes = "A2"
     centered = center_cols if center_cols is not None else {1, 4, 5, 6, 7}
@@ -157,9 +174,13 @@ def _style_worksheet(
                 vertical="center",
                 wrap_text=True,
             )
-            txt = str(cell.value or "")
-            if len(txt) > max_len:
-                max_len = len(txt)
+            if isinstance(cell.value, date):
+                cell.number_format = date_format
+                val_len = 10
+            else:
+                val_len = len(str(cell.value or ""))
+            if val_len > max_len:
+                max_len = val_len
         floor = (min_widths or {}).get(col_idx, 10)
         cap = (max_widths or {}).get(col_idx, default_max_width)
         width = max(floor, min(cap, max_len + 3))
@@ -174,10 +195,18 @@ def _style_worksheet(
 
     for row_idx in range(2, ws.max_row + 1):
         max_lines = max(
-            (_estimate_wrapped_lines(str(ws.cell(row=row_idx, column=c).value or ""), col_widths[c]) for c in range(1, len(headers) + 1)),
+            (
+                1
+                if isinstance(ws.cell(row=row_idx, column=c).value, date)
+                else _estimate_wrapped_lines(str(ws.cell(row=row_idx, column=c).value or ""), col_widths[c])
+                for c in range(1, len(headers) + 1)
+            ),
             default=1,
         )
         ws.row_dimensions[row_idx].height = max(22, max_lines * 15 + 6)
+
+    if enable_autofilter and headers:
+        ws.auto_filter.ref = f"A1:{get_column_letter(len(headers))}{max(1, ws.max_row)}"
 
     if landscape:
         ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
@@ -231,10 +260,10 @@ def export_campaign_tracker_xlsx(
             idx,
             safe_excel_text(it.get("full_name", "")),
             safe_excel_text(it.get("service_unit", "")),
-            it.get("snapshot_exam_date") or "",
+            _excel_date(it.get("snapshot_exam_date")),
             it.get("snapshot_duration") or "",
-            valid_val,
-            it.get("scheduled_date") or "",
+            _excel_date(valid_val),
+            _excel_date(it.get("scheduled_date")),
             safe_excel_text(fa_text),
         ])
         row_num = idx + 1
@@ -244,13 +273,15 @@ def export_campaign_tracker_xlsx(
         fa_cell.fill = fill
         fa_cell.font = font
 
+    date_fmt = "dd.mm.yyyy" if lang == "ro" else "yyyy-mm-dd"
     _style_worksheet(
         ws,
         headers,
-        min_widths={1: 7, 2: 20, 3: 22, 4: 12, 5: 8, 6: 12, 7: 12, 8: 20},
-        max_widths={1: 8, 2: 26, 3: 28, 4: 13, 5: 10, 6: 13, 7: 13, 8: 24},
+        min_widths={1: 7, 2: 20, 3: 22, 4: 13, 5: 8, 6: 13, 7: 13, 8: 20},
+        max_widths={1: 8, 2: 26, 3: 28, 4: 14, 5: 10, 6: 14, 7: 14, 8: 24},
         center_cols={1, 4, 5, 6, 7},
         landscape=True,
+        date_format=date_fmt,
     )
     buf = io.BytesIO()
     wb.save(buf)
@@ -288,6 +319,7 @@ def _populate_signoff_sheet(
     ws: openpyxl.worksheet.worksheet.Worksheet,
     headers: List[str],
     rows_items: List[Dict[str, Any]],
+    lang: str = "en",
 ) -> None:
     ws.append(headers)
     for idx, it in enumerate(rows_items, start=1):
@@ -296,21 +328,23 @@ def _populate_signoff_sheet(
             idx,
             safe_excel_text(it.get("full_name", "")),
             safe_excel_text(it.get("service_unit", "")),
-            it.get("snapshot_exam_date") or "",
+            _excel_date(it.get("snapshot_exam_date")),
             it.get("snapshot_duration") or "",
-            valid_val,
-            it.get("scheduled_date") or "",
+            _excel_date(valid_val),
+            _excel_date(it.get("scheduled_date")),
             "",
             "",
         ])
         _apply_validity_highlight(ws.cell(row=idx + 1, column=6), valid_val)
+    date_fmt = "dd.mm.yyyy" if lang == "ro" else "yyyy-mm-dd"
     _style_worksheet(
         ws,
         headers,
-        min_widths={1: 7, 2: 20, 3: 22, 4: 12, 5: 8, 6: 12, 7: 12, 8: 20, 9: 20},
-        max_widths={1: 8, 2: 26, 3: 28, 4: 13, 5: 10, 6: 13, 7: 13, 8: 22, 9: 22},
+        min_widths={1: 7, 2: 20, 3: 22, 4: 13, 5: 8, 6: 13, 7: 13, 8: 20, 9: 20},
+        max_widths={1: 8, 2: 26, 3: 28, 4: 14, 5: 10, 6: 14, 7: 14, 8: 22, 9: 22},
         center_cols={1, 4, 5, 6, 7},
         landscape=True,
+        date_format=date_fmt,
     )
 
 
@@ -335,11 +369,11 @@ def export_signoff_multisheet_xlsx(
     master_name = "Centralizator" if lang == "ro" else "Master_List"
     ws_master.title = clean_sheet_name(master_name, used)
     headers = _signoff_headers(track_meta, lang)
-    _populate_signoff_sheet(ws_master, headers, items)
+    _populate_signoff_sheet(ws_master, headers, items, lang=lang)
 
     for service_name, grp in _group_items_by_service(items, lang=lang).items():
         ws_sub = wb.create_sheet(title=clean_sheet_name(service_name, used))
-        _populate_signoff_sheet(ws_sub, headers, grp)
+        _populate_signoff_sheet(ws_sub, headers, grp, lang=lang)
 
     buf = io.BytesIO()
     wb.save(buf)
@@ -356,7 +390,7 @@ def _single_service_xlsx_bytes(
     wb = openpyxl.Workbook()
     ws = wb.active
     ws.title = clean_sheet_name(service_name)
-    _populate_signoff_sheet(ws, _signoff_headers(track_meta, lang), grp)
+    _populate_signoff_sheet(ws, _signoff_headers(track_meta, lang), grp, lang=lang)
     buf = io.BytesIO()
     wb.save(buf)
     wb.close()
@@ -384,47 +418,151 @@ def export_split_by_service_zip(
     return zbuf.getvalue()
 
 
+EMAIL_TEMPLATE_VARIABLES: List[Dict[str, str]] = [
+    {"token": "{{compartiment}}", "alias": "{{service_unit}}", "label_ro": "Nume compartiment / serviciu", "label_en": "Service unit name"},
+    {"token": "{{sef_serviciu}}", "alias": "{{manager_name}}", "label_ro": "Nume șef serviciu", "label_en": "Unit manager name"},
+    {"token": "{{email_serviciu}}", "alias": "{{manager_email}}", "label_ro": "Email șef serviciu", "label_en": "Manager email"},
+    {"token": "{{tip_verificare}}", "alias": "{{track}}", "label_ro": "Categorie verificare (ex. Medicina Muncii)", "label_en": "Compliance track"},
+    {"token": "{{perioada}}", "alias": "{{period}}", "label_ro": "Perioada ciclului", "label_en": "Cycle window"},
+    {"token": "{{ciclu}}", "alias": "{{cycle_name}}", "label_ro": "Denumire ciclu", "label_en": "Cycle name"},
+    {"token": "{{numar_salariati}}", "alias": "{{count}}", "label_ro": "Număr salariați", "label_en": "Employee count"},
+    {"token": "{{lista_salariati}}", "alias": "{{roster_summary}}", "label_ro": "Lista sumar salariați", "label_en": "Employee roster summary"},
+    {"token": "{{fisier_atasat}}", "alias": "{{attachment}}", "label_ro": "Nume fișier Excel atașat", "label_en": "Attached Excel filename"},
+]
+
+
+def default_email_template(lang: str = "en") -> Tuple[str, str]:
+    """Return polished default (subject, body) templates with dynamic variable placeholders."""
+    if lang == "ro":
+        return (
+            "Programare {{tip_verificare}} — {{compartiment}} ({{perioada}})",
+            "\n".join([
+                "Bună ziua, {{sef_serviciu}},",
+                "",
+                "Vă transmitem atașat tabelul nominal ({{fisier_atasat}}) cu cei {{numar_salariati}} salariați din cadrul {{compartiment}} incluși în ciclul de programare pentru {{tip_verificare}} (perioada {{perioada}}).",
+                "",
+                "Vă rugăm să informați salariații din listă cu privire la programare și să ne returnați tabelul semnat de salariați și de șeful de compartiment după confirmare.",
+                "",
+                "Rezumat salariați ({{numar_salariati}}):",
+                "{{lista_salariati}}",
+                "",
+                "Pentru orice modificări sau reprogramări (concedii, ture, indisponibilități), vă rugăm să ne răspundeți la acest email.",
+                "",
+                "Vă mulțumim pentru colaborare!",
+                "Cu stimă,",
+                "Departamentul Resurse Umane / Conformitate",
+            ]),
+        )
+    return (
+        "{{track}} Scheduling — {{service_unit}} ({{period}})",
+        "\n".join([
+            "Hello {{manager_name}},",
+            "",
+            "Please find attached the nominal roster ({{attachment}}) listing {{count}} employee(s) from {{service_unit}} scheduled for {{track}} during {{period}}.",
+            "",
+            "Kindly notify the team members below and return the signed attendance sheet (employee and unit manager signatures) once confirmed.",
+            "",
+            "Employee summary ({{count}}):",
+            "{{roster_summary}}",
+            "",
+            "If any rescheduling is needed due to leave or shift constraints, please reply directly to this email.",
+            "",
+            "Best regards,",
+            "HR Compliance Desk",
+        ]),
+    )
+
+
+def _format_display_date(iso_str: Optional[str], lang: str = "en") -> str:
+    iso = parse_date(iso_str)
+    if not iso:
+        return "-"
+    if lang == "ro":
+        y, m, d = iso.split("-")
+        return f"{d}.{m}.{y}"
+    return iso
+
+
+def render_email_template(subject_tpl: str, body_tpl: str, context: Dict[str, str]) -> Tuple[str, str]:
+    """Substitute {{variable}} placeholders (case-insensitive) across subject and body."""
+    lowered = {k.lower(): v for k, v in context.items()}
+
+    def _sub(match: re.Match[str]) -> str:
+        key = match.group(1).strip().lower()
+        return lowered[key] if key in lowered else match.group(0)
+
+    pattern = re.compile(r"\{\{\s*([a-zA-Z0-9_]+)\s*\}\}")
+    return pattern.sub(_sub, subject_tpl), pattern.sub(_sub, body_tpl)
+
+
 def build_service_email_content(
     service_name: str,
     campaign: Dict[str, Any],
     grp: List[Dict[str, Any]],
     track_meta: Dict[str, Any],
     lang: str = "en",
+    contact: Optional[Dict[str, str]] = None,
+    global_template: Optional[Dict[str, str]] = None,
+    override_template: Optional[Dict[str, str]] = None,
 ) -> Tuple[str, str]:
-    track_lbl = _track_col_label(track_meta, lang)
-    period = f"{campaign.get('date_from', '')} -> {campaign.get('date_to', '')}".strip(" ->")
-    if lang == "ro":
-        subject = f"[Conformitate] Programare {track_lbl} — {service_name} ({period})"
-        lines = [
-            f"Bună ziua ({service_name}),",
-            "",
-            f"Atașat regăsiți tabelul nominal cu {len(grp)} salariat(i) din compartimentul {service_name} programați pentru {track_lbl} (perioada {period}).",
-            "Vă rugăm să confirmați programările cu salariații și să returnați fișa semnată de salariat și șef serviciu.",
-            "",
-            "Lista sumar:",
-        ]
-        for idx, it in enumerate(grp, start=1):
-            lines.append(
-                f"  {idx}. {it.get('full_name', '')} | Valid: {it.get('snapshot_valid_until') or '-'} | Programare: {it.get('scheduled_date') or 'de stabilit'}"
-            )
-        lines.extend(["", "Mulțumim,", "Echipa Conformitate HR"])
-        return subject, "\n".join(lines)
+    track_lbl = clean_whitespace(
+        (track_meta.get("label_ro") if lang == "ro" else track_meta.get("label_en"))
+        or _track_col_label(track_meta, lang)
+    )
+    d_from = _format_display_date(campaign.get("date_from"), lang=lang)
+    d_to = _format_display_date(campaign.get("date_to"), lang=lang)
+    if d_from != "-" and d_to != "-":
+        period = f"{d_from} – {d_to}" if lang == "ro" else f"{d_from} to {d_to}"
+    else:
+        period = d_from if d_from != "-" else (d_to if d_to != "-" else "-")
 
-    subject = f"[Compliance] {track_lbl} Schedule — {service_name} ({period})"
-    lines = [
-        f"Hello ({service_name}),",
-        "",
-        f"Please find attached the nominal roster of {len(grp)} employee(s) in {service_name} due for {track_lbl} ({period}).",
-        "Kindly notify team members of their scheduled slots and return signed forms upon completion.",
-        "",
-        "Roster summary:",
-    ]
+    base_file = f"{clean_file_name(service_name)}.xlsx"
+    mgr_name = clean_whitespace((contact or {}).get("manager_name")) or (
+        f"echipa {service_name}" if lang == "ro" else f"{service_name} team"
+    )
+    mgr_email = clean_whitespace((contact or {}).get("manager_email")) or f"{clean_file_name(service_name).lower()}.lead@example.com"
+
+    roster_lines = []
     for idx, it in enumerate(grp, start=1):
-        lines.append(
-            f"  {idx}. {it.get('full_name', '')} | Valid Until: {it.get('snapshot_valid_until') or '-'} | Scheduled: {it.get('scheduled_date') or 'TBD'}"
-        )
-    lines.extend(["", "Best regards,", "HR Compliance Desk"])
-    return subject, "\n".join(lines)
+        valid_disp = _format_display_date(it.get("snapshot_valid_until"), lang=lang)
+        sched_iso = parse_date(it.get("scheduled_date"))
+        sched_disp = _format_display_date(sched_iso, lang=lang) if sched_iso else ("de stabilit" if lang == "ro" else "TBD")
+        if lang == "ro":
+            roster_lines.append(f"  {idx}. {it.get('full_name', '')} | Valid: {valid_disp} | Programare: {sched_disp}")
+        else:
+            roster_lines.append(f"  {idx}. {it.get('full_name', '')} | Valid Until: {valid_disp} | Scheduled: {sched_disp}")
+    roster_txt = "\n".join(roster_lines)
+
+    context = {
+        "compartiment": service_name,
+        "service_unit": service_name,
+        "sef_serviciu": mgr_name,
+        "manager_name": mgr_name,
+        "email_serviciu": mgr_email,
+        "manager_email": mgr_email,
+        "tip_verificare": track_lbl,
+        "track": track_lbl,
+        "perioada": period,
+        "period": period,
+        "ciclu": clean_whitespace(campaign.get("name")) or period,
+        "cycle_name": clean_whitespace(campaign.get("name")) or period,
+        "numar_salariati": str(len(grp)),
+        "count": str(len(grp)),
+        "lista_salariati": roster_txt,
+        "roster_summary": roster_txt,
+        "fisier_atasat": base_file,
+        "attachment": base_file,
+    }
+
+    def_subj, def_body = default_email_template(lang)
+    g_subj = (global_template or {}).get("subject", "")
+    g_body = (global_template or {}).get("body", "")
+    o_subj = (override_template or {}).get("subject", "")
+    o_body = (override_template or {}).get("body", "")
+
+    subj_tpl = o_subj if o_subj.strip() else (g_subj if g_subj.strip() else def_subj)
+    body_tpl = o_body if o_body.strip() else (g_body if g_body.strip() else def_body)
+    return render_email_template(subj_tpl, body_tpl, context)
 
 
 def export_service_eml_zip(
@@ -434,6 +572,8 @@ def export_service_eml_zip(
     contacts_map: Dict[str, Dict[str, str]],
     lang: str = "en",
     sender_email: str = "compliance@example.com",
+    global_template: Optional[Dict[str, str]] = None,
+    overrides_map: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> bytes:
     """Export one Outlook-ready .eml draft (with per-service .xlsx attached) per service unit."""
     zbuf = io.BytesIO()
@@ -442,7 +582,17 @@ def export_service_eml_zip(
             base = clean_file_name(service_name)
             contact = contacts_map.get(service_name, {})
             recipient = clean_whitespace(contact.get("manager_email")) or f"{base.lower()}.lead@example.com"
-            subject, body = build_service_email_content(service_name, campaign, grp, track_meta, lang=lang)
+            override_tpl = (overrides_map or {}).get(service_name)
+            subject, body = build_service_email_content(
+                service_name,
+                campaign,
+                grp,
+                track_meta,
+                lang=lang,
+                contact=contact,
+                global_template=global_template,
+                override_template=override_tpl,
+            )
             xlsx_bytes = _single_service_xlsx_bytes(service_name, grp, track_meta, lang=lang)
 
             msg = EmailMessage()
@@ -474,6 +624,8 @@ def export_master_xlsx(
     slugs = [t["slug"] for t in tracks]
     has_default_pair = "occupational_health" in slugs and "traffic_safety" in slugs
 
+    date_fmt = "dd.mm.yyyy" if lang == "ro" else "yyyy-mm-dd"
+
     if has_default_pair:
         extra_tracks = [t for t in tracks if t["slug"] not in ("occupational_health", "traffic_safety")]
         if lang == "ro":
@@ -502,15 +654,15 @@ def export_master_xlsx(
                 idx,
                 safe_excel_text(emp.get("full_name", "")),
                 safe_excel_text(emp.get("service_unit", "")),
-                mm.get("exam_date") or "",
+                _excel_date(mm.get("exam_date")),
                 mm.get("duration_months") or "",
-                mm.get("valid_until") or "",
+                _excel_date(mm.get("valid_until")),
                 cond_txt if mm else "",
-                mm.get("scheduled_date") or "",
+                _excel_date(mm.get("scheduled_date")),
                 safe_excel_text(emp.get("national_id", "")),
-                ts.get("exam_date") or "",
+                _excel_date(ts.get("exam_date")),
                 ts.get("duration_months") or "",
-                ts.get("valid_until") or "",
+                _excel_date(ts.get("valid_until")),
                 safe_excel_text(emp.get("notes", "")),
                 safe_excel_text(emp.get("job_title", "")),
                 safe_excel_text(emp.get("department", "")),
@@ -519,7 +671,7 @@ def export_master_xlsx(
             ]
             for et in extra_tracks:
                 er = recs.get(et["slug"]) or {}
-                row.extend([er.get("exam_date") or "", er.get("duration_months") or "", er.get("valid_until") or ""])
+                row.extend([_excel_date(er.get("exam_date")), er.get("duration_months") or "", _excel_date(er.get("valid_until"))])
             ws.append(row)
             if mm.get("valid_until"):
                 _apply_validity_highlight(ws.cell(row=idx + 1, column=6), mm.get("valid_until"))
@@ -529,16 +681,17 @@ def export_master_xlsx(
             ws,
             headers,
             min_widths={
-                1: 6, 2: 18, 3: 20, 4: 11, 5: 7, 6: 11, 7: 7, 8: 11,
-                9: 15, 10: 11, 11: 7, 12: 11, 13: 18, 14: 16, 15: 18, 16: 20, 17: 12,
+                1: 6, 2: 18, 3: 20, 4: 13, 5: 7, 6: 13, 7: 7, 8: 13,
+                9: 15, 10: 13, 11: 7, 12: 13, 13: 18, 14: 16, 15: 18, 16: 20, 17: 12,
             },
             max_widths={
-                1: 7, 2: 22, 3: 24, 4: 12, 5: 8, 6: 12, 7: 8, 8: 12,
-                9: 16, 10: 12, 11: 8, 12: 12, 13: 24, 14: 20, 15: 22, 16: 24, 17: 14,
+                1: 7, 2: 22, 3: 24, 4: 14, 5: 8, 6: 14, 7: 8, 8: 14,
+                9: 16, 10: 14, 11: 8, 12: 14, 13: 24, 14: 20, 15: 22, 16: 24, 17: 14,
             },
             default_max_width=22,
             center_cols={1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17},
             landscape=True,
+            date_format=date_fmt,
         )
     else:
         headers = (
@@ -565,7 +718,7 @@ def export_master_xlsx(
             ]
             for tr in tracks:
                 rec = recs.get(tr["slug"]) or {}
-                row.extend([rec.get("exam_date") or "", rec.get("duration_months") or "", rec.get("valid_until") or ""])
+                row.extend([_excel_date(rec.get("exam_date")), rec.get("duration_months") or "", _excel_date(rec.get("valid_until"))])
             ws.append(row)
         _style_worksheet(
             ws,
@@ -574,6 +727,7 @@ def export_master_xlsx(
             default_max_width=24,
             center_cols={1, 6, 8},
             landscape=True,
+            date_format=date_fmt,
         )
 
     buf = io.BytesIO()

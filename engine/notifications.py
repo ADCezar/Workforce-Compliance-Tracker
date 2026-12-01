@@ -6,7 +6,7 @@ import os
 import smtplib
 from email.message import EmailMessage
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from engine.dates_and_cnp import clean_whitespace
 from engine.exporter import (
@@ -57,6 +57,8 @@ def send_service_emails(
     track_meta: Dict[str, Any],
     contacts_map: Dict[str, Dict[str, str]],
     lang: str = "en",
+    global_template: Optional[Dict[str, str]] = None,
+    overrides_map: Optional[Dict[str, Dict[str, str]]] = None,
 ) -> Dict[str, Any]:
     """Dispatch one email + .xlsx attachment per service unit using configured .env SMTP."""
     cfg = smtp_status()
@@ -86,7 +88,17 @@ def send_service_emails(
             if not recipient or "@" not in recipient:
                 skipped.append({"service_unit": service_name, "reason": "Missing manager email"})
                 continue
-            subject, body = build_service_email_content(service_name, campaign, grp, track_meta, lang=lang)
+            override_tpl = (overrides_map or {}).get(service_name)
+            subject, body = build_service_email_content(
+                service_name,
+                campaign,
+                grp,
+                track_meta,
+                lang=lang,
+                contact=contact,
+                global_template=global_template,
+                override_template=override_tpl,
+            )
             xlsx_bytes = _single_service_xlsx_bytes(service_name, grp, track_meta, lang=lang)
 
             msg = EmailMessage()

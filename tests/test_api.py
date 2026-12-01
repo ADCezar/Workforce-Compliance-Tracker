@@ -8,6 +8,9 @@ import os
 import tempfile
 import threading
 import unittest
+import zipfile
+from email import policy
+from email.parser import BytesParser
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -17,6 +20,7 @@ import openpyxl
 from app import resolve_default_db_path
 from engine.dates_and_cnp import generate_valid_cnp
 from server.http_app import create_http_server
+from storage.db import ComplianceDatabase
 
 
 class TestComplianceHttpApi(unittest.TestCase):
@@ -252,6 +256,152 @@ class TestComplianceHttpApi(unittest.TestCase):
         st, _, undo2 = self._req(f"/api/audit/{imp_entry['id']}/undo", method="POST", body={})
         self.assertEqual(st, 200)
         self.assertEqual(json.loads(undo2)["undone"]["employees_count"], 64)
+
+    def test_filtered_employee_export_and_email_template_endpoints(self) -> None:
+        # Verify strict filtered export returns only matching employees
+        _, _, emp_res = self._req("/api/employees?service_unit=Fleet%20Dispatch")
+        filtered_emps = json.loads(emp_res)["employees"]
+        self.assertGreater(len(filtered_emps), 0)
+        self.assertLess(len(filtered_emps), 64)
+
+        st, hdrs, xlsx_bytes = self._req("/api/employees/export?format=xlsx&lang=ro&filtered=1&service_unit=Fleet%20Dispatch")
+        self.assertEqual(st, 200)
+        self.assertIn("workforce_filtered.xlsx", hdrs.get("Content-Disposition", ""))
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes))
+        self.assertEqual(wb.active.max_row, len(filtered_emps) + 1)
+        wb.close()
+
+        # Verify default include_overdue on campaign creation is False when omitted
+        st, _, c_res = self._req(
+            "/api/campaigns",
+            method="POST",
+            body={
+                "name": "No Overdue Default",
+                "track_slug": "occupational_health",
+                "date_from": "2026-12-01",
+                "date_to": "2027-01-31",
+            },
+        )
+        self.assertEqual(st, 201)
+        camp = json.loads(c_res)["campaign"]
+        self.assertFalse(bool(camp["include_overdue"]))
+
+        # Verify GET/PUT global template + per-service override + EML ZIP output
+        st, _, tpl_raw = self._req(f"/api/email-templates?lang=ro&campaign_id={camp['id']}")
+        self.assertEqual(st, 200)
+        self.assertFalse(json.loads(tpl_raw)["global"]["is_custom"])
+
+        st, _, _ = self._req(
+            "/api/email-templates/global",
+            method="PUT",
+            body={
+                "lang": "ro",
+                "subject": "SUB_GLOBAL {{compartiment}}",
+                "body": "Salut {{sef_serviciu}}, aveti {{numar_salariati}} pers.",
+                "reset": False,
+            },
+        )
+        self.assertEqual(st, 200)
+
+        _, _, prev1 = self._req(f"/api/campaigns/{camp['id']}/dispatch-preview?lang=ro")
+        previews1 = json.loads(prev1)["previews"]
+        self.assertGreater(len(previews1), 0)
+        target_unit = previews1[0]["service_unit"]
+        self.assertEqual(previews1[0]["subject"], f"SUB_GLOBAL {target_unit}")
+        self.assertFalse(previews1[0]["is_custom"])
+
+        st, _, _ = self._req(
+            f"/api/campaigns/{camp['id']}/email-draft",
+            method="PUT",
+            body={
+                "lang": "ro",
+                "service_unit": target_unit,
+                "subject": "CUSTOM {{compartiment}}",
+                "body": "Text custom pentru {{sef_serviciu}} ({{fisier_atasat}})",
+                "reset": False,
+            },
+        )
+        self.assertEqual(st, 200)
+
+        _, _, prev2 = self._req(f"/api/campaigns/{camp['id']}/dispatch-preview?lang=ro")
+        p_target = next(p for p in json.loads(prev2)["previews"] if p["service_unit"] == target_unit)
+        self.assertTrue(p_target["is_custom"])
+        self.assertEqual(p_target["subject"], f"CUSTOM {target_unit}")
+
+        st, _, eml_zip = self._req(f"/api/campaigns/{camp['id']}/export?kind=eml_zip&lang=ro")
+        self.assertEqual(st, 200)
+        with zipfile.ZipFile(io.BytesIO(eml_zip), "r") as zf:
+            first_eml = next(n for n in zf.namelist() if n.endswith(".eml") and target_unit.split()[0].lower() in n.lower())
+            msg = BytesParser(policy=policy.default).parsebytes(zf.read(first_eml))
+        self.assertEqual(msg["Subject"], f"CUSTOM {target_unit}")
+
+        # Reset override & global template back cleanly
+        st, _, _ = self._req(
+            f"/api/campaigns/{camp['id']}/email-draft",
+            method="PUT",
+            body={"lang": "ro", "service_unit": target_unit, "subject": "", "body": "", "reset": True},
+        )
+        self.assertEqual(st, 200)
+        st, _, _ = self._req(
+            "/api/email-templates/global",
+            method="PUT",
+            body={"lang": "ro", "subject": "", "body": "", "reset": True},
+        )
+        self.assertEqual(st, 200)
+
+    def test_employee_auto_suspend_and_manual_suspension_persists_across_restart(self) -> None:
+        # Dashboard filters include job_titles for autocomplete
+        _, _, dash_raw = self._req("/api/dashboard")
+        self.assertGreater(len(json.loads(dash_raw)["filters"].get("job_titles", [])), 0)
+
+        # Auto-detect suspension from notes even when UI default contract_status is "active" (manual=False)
+        st, _, raw = self._req(
+            "/api/employees",
+            method="POST",
+            body={
+                "full_name": "Radu Suspendat",
+                "service_unit": "Mentenanta",
+                "department": "Tehnic",
+                "job_title": "Tehnician",
+                "contract_status": "active",
+                "contract_status_manual": False,
+                "notes": "CCC 01.03.2026 - 01.03.2028",
+                "records": {"occupational_health": {"exam_date": "2025-10-01", "duration_months": 12}},
+            },
+        )
+        self.assertEqual(st, 201)
+        emp = json.loads(raw)["employee"]
+        self.assertEqual(emp["contract_status"], "suspended")
+        self.assertIn("CCC", emp["suspension_info"])
+
+        # Manual suspension with structured suspension_info and neutral notes persists across DB restart
+        st, _, upd_raw = self._req(
+            f"/api/employees/{emp['id']}",
+            method="PUT",
+            body={
+                "full_name": "Radu Suspendat",
+                "service_unit": "Mentenanta",
+                "department": "Tehnic",
+                "job_title": "Tehnician",
+                "contract_status": "suspended",
+                "contract_status_manual": True,
+                "suspension_info": "CM: până la 20.06.2026",
+                "notes": "Tură noapte",
+            },
+        )
+        self.assertEqual(st, 200)
+        upd = json.loads(upd_raw)["employee"]
+        self.assertEqual(upd["contract_status"], "suspended")
+        self.assertEqual(upd["suspension_info"], "CM: până la 20.06.2026")
+
+        db_reopened = ComplianceDatabase(self.db_path, seed_demo=False)
+        try:
+            persisted = db_reopened.get_employee(emp["id"])
+            self.assertIsNotNone(persisted)
+            self.assertEqual(persisted["contract_status"], "suspended")
+            self.assertEqual(persisted["suspension_info"], "CM: până la 20.06.2026")
+        finally:
+            db_reopened.close()
 
 
 class TestStorageIsolationAndGitignore(unittest.TestCase):

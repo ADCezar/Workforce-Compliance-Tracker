@@ -14,9 +14,11 @@ from typing import Any, Dict, Optional, Tuple
 from urllib.parse import parse_qs, unquote, urlparse
 
 from engine.exporter import (
+    EMAIL_TEMPLATE_VARIABLES,
     _group_items_by_service,
     build_service_email_content,
     clean_file_name,
+    default_email_template,
     export_campaign_tracker_xlsx,
     export_employees_csv,
     export_master_xlsx,
@@ -188,6 +190,22 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"contacts": db.list_contacts(), "smtp": smtp_status()})
             return
 
+        if path == "/api/email-templates":
+            lang = "ro" if qget("lang", "en").lower() == "ro" else "en"
+            cid_raw = qget("campaign_id")
+            cid = int(cid_raw) if cid_raw.isdigit() else None
+            def_s, def_b = default_email_template(lang)
+            tpl = db.get_email_templates(lang, campaign_id=cid)
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "default": {"subject": def_s, "body": def_b},
+                    **tpl,
+                    "variables": EMAIL_TEMPLATE_VARIABLES,
+                },
+            )
+            return
+
         if path == "/api/audit":
             self._send_json(HTTPStatus.OK, {"entries": db.list_audit_log(limit=80)})
             return
@@ -223,28 +241,51 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/employees/export":
             fmt = qget("format", "xlsx").lower()
             lang = "ro" if qget("lang", "en").lower() == "ro" else "en"
+            search_q = qget("search")
+            dept_q = qget("department")
+            unit_q = qget("service_unit")
+            track_q = qget("track")
+            state_q = qget("state")
+            dur_q = qget("duration")
+            contract_q = qget("contract_status")
+            is_filtered = qget("filtered") == "1" or any(
+                (search_q, dept_q, unit_q, track_q, state_q, dur_q, contract_q)
+            )
             tracks = db.list_tracks()
-            emps = db.list_employees()
+            emps = (
+                db.list_employees(
+                    search=search_q,
+                    department=dept_q,
+                    service_unit=unit_q,
+                    track_slug=track_q,
+                    state_filter=state_q,
+                    duration_filter=dur_q,
+                    contract_status=contract_q,
+                )
+                if is_filtered
+                else db.list_employees()
+            )
+            stem = "workforce_filtered" if is_filtered else "workforce_master"
             if fmt == "json":
                 self._send_bytes(
                     HTTPStatus.OK,
                     json.dumps({"tracks": tracks, "employees": emps}, ensure_ascii=False, indent=2).encode("utf-8"),
                     "application/json; charset=utf-8",
-                    "workforce_master.json",
+                    f"{stem}.json",
                 )
             elif fmt == "csv":
                 self._send_bytes(
                     HTTPStatus.OK,
                     export_employees_csv(tracks, emps).encode("utf-8-sig"),
                     "text/csv; charset=utf-8",
-                    "workforce_master.csv",
+                    f"{stem}.csv",
                 )
             else:
                 self._send_bytes(
                     HTTPStatus.OK,
                     export_master_xlsx(tracks, emps, lang=lang),
                     "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    "workforce_master.xlsx",
+                    f"{stem}.xlsx",
                 )
             return
 
@@ -267,10 +308,25 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                 lang = "ro" if qget("lang", "en").lower() == "ro" else "en"
                 track_meta = _track_lookup(db, camp["track_slug"])
                 contacts_map = db.get_contacts_map()
+                tpl = db.get_email_templates(lang, campaign_id=cid)
+                global_tpl = tpl["global"] if tpl["global"]["is_custom"] else None
+                def_s, def_b = default_email_template(lang)
                 previews = []
                 for svc, grp in _group_items_by_service(camp["items"], lang=lang).items():
                     ct = contacts_map.get(svc, {})
-                    subj, body = build_service_email_content(svc, camp, grp, track_meta, lang=lang)
+                    ov = tpl["overrides"].get(svc)
+                    subj, body = build_service_email_content(
+                        svc,
+                        camp,
+                        grp,
+                        track_meta,
+                        lang=lang,
+                        contact=ct,
+                        global_template=global_tpl,
+                        override_template=ov,
+                    )
+                    raw_subj = (ov or {}).get("subject") or (global_tpl or {}).get("subject") or def_s
+                    raw_body = (ov or {}).get("body") or (global_tpl or {}).get("body") or def_b
                     previews.append({
                         "service_unit": svc,
                         "manager_name": ct.get("manager_name", ""),
@@ -279,6 +335,9 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                         "attachment": f"{clean_file_name(svc)}.xlsx",
                         "subject": subj,
                         "body": body,
+                        "is_custom": svc in tpl["overrides"],
+                        "raw_subject": raw_subj,
+                        "raw_body": raw_body,
                     })
                 self._send_json(HTTPStatus.OK, {"previews": previews})
                 return
@@ -299,8 +358,17 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                     self._send_bytes(HTTPStatus.OK, data, "application/zip", f"split_by_service_{cid}.zip")
                 elif kind == "eml_zip":
                     contacts_map = db.get_contacts_map()
+                    tpl = db.get_email_templates(lang, campaign_id=cid)
+                    global_tpl = tpl["global"] if tpl["global"]["is_custom"] else None
                     data = export_service_eml_zip(
-                        camp, camp["items"], track_meta, contacts_map, lang=lang, sender_email=smtp_status()["from_email"]
+                        camp,
+                        camp["items"],
+                        track_meta,
+                        contacts_map,
+                        lang=lang,
+                        sender_email=smtp_status()["from_email"],
+                        global_template=global_tpl,
+                        overrides_map=tpl["overrides"],
                     )
                     self._send_bytes(HTTPStatus.OK, data, "application/zip", f"service_email_drafts_{cid}.zip")
                 else:
@@ -422,7 +490,7 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                 track_slug=str(body.get("track_slug") or "occupational_health"),
                 date_from=str(body.get("date_from") or ""),
                 date_to=str(body.get("date_to") or "2099-12-31"),
-                include_overdue=bool(body.get("include_overdue", True)),
+                include_overdue=bool(body.get("include_overdue", False)),
                 exclude_inactive=bool(body.get("exclude_inactive", True)),
                 department=str(body.get("department") or ""),
                 service_unit=str(body.get("service_unit") or ""),
@@ -474,7 +542,17 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                     return
                 lang = "ro" if body.get("lang") == "ro" else "en"
                 track_meta = _track_lookup(db, camp["track_slug"])
-                res = send_service_emails(camp, camp["items"], track_meta, db.get_contacts_map(), lang=lang)
+                tpl = db.get_email_templates(lang, campaign_id=cid)
+                global_tpl = tpl["global"] if tpl["global"]["is_custom"] else None
+                res = send_service_emails(
+                    camp,
+                    camp["items"],
+                    track_meta,
+                    db.get_contacts_map(),
+                    lang=lang,
+                    global_template=global_tpl,
+                    overrides_map=tpl["overrides"],
+                )
                 self._send_json(HTTPStatus.OK, res)
                 return
 
@@ -485,7 +563,34 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/contacts":
             self._send_json(HTTPStatus.OK, {"contacts": db.upsert_contacts(body.get("contacts") or [])})
             return
+        if path == "/api/email-templates/global":
+            lang = "ro" if body.get("lang") == "ro" else "en"
+            tpl = db.save_global_email_template(
+                lang=lang,
+                subject=str(body.get("subject") or ""),
+                body=str(body.get("body") or ""),
+                reset=bool(body.get("reset", False)),
+            )
+            def_s, def_b = default_email_template(lang)
+            self._send_json(HTTPStatus.OK, {"default": {"subject": def_s, "body": def_b}, **tpl})
+            return
         parts = [p for p in path.split("/") if p]
+        if len(parts) == 4 and parts[1] == "campaigns" and parts[2].isdigit() and parts[3] == "email-draft":
+            cid = int(parts[2])
+            if not db.get_campaign(cid):
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "Campaign not found"})
+                return
+            lang = "ro" if body.get("lang") == "ro" else "en"
+            tpl = db.save_service_email_override(
+                campaign_id=cid,
+                lang=lang,
+                service_unit=str(body.get("service_unit") or ""),
+                subject=str(body.get("subject") or ""),
+                body=str(body.get("body") or ""),
+                reset=bool(body.get("reset", False)),
+            )
+            self._send_json(HTTPStatus.OK, tpl)
+            return
         if len(parts) == 3 and parts[1] == "employees" and parts[2].isdigit():
             emp = db.update_employee(int(parts[2]), body)
             if not emp:

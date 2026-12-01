@@ -130,6 +130,13 @@ class ComplianceDatabase:
                 updated_at REAL NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS email_templates (
+                scope TEXT PRIMARY KEY,
+                subject TEXT NOT NULL DEFAULT '',
+                body TEXT NOT NULL DEFAULT '',
+                updated_at REAL NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS audit_log (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts REAL NOT NULL,
@@ -191,6 +198,8 @@ class ComplianceDatabase:
         changed = 0
         for r in rows:
             new_st, new_info = parse_contract_from_notes(r["notes"])
+            if not new_info:
+                continue
             if new_st != r["contract_status"] or new_info != r["suspension_info"]:
                 self._conn.execute(
                     "UPDATE employees SET contract_status = ?, suspension_info = ? WHERE id = ?",
@@ -479,8 +488,19 @@ class ComplianceDatabase:
             raise ValueError("Employee full_name is required.")
         notes = clean_whitespace(payload.get("notes"))
         inferred_status, inferred_susp = parse_contract_from_notes(notes)
-        contract_status = clean_whitespace(payload.get("contract_status")) or inferred_status
-        suspension_info = clean_whitespace(payload.get("suspension_info")) or inferred_susp
+        raw_status = clean_whitespace(payload.get("contract_status"))
+        manual_status = bool(payload.get("contract_status_manual"))
+        if not raw_status or (raw_status == "active" and not manual_status and inferred_status != "active"):
+            contract_status = inferred_status
+        else:
+            contract_status = raw_status
+        raw_susp = clean_whitespace(payload.get("suspension_info"))
+        if raw_susp:
+            suspension_info = raw_susp
+        elif contract_status == "active" and inferred_status != "active":
+            suspension_info = ""
+        else:
+            suspension_info = inferred_susp
         service_unit = clean_whitespace(payload.get("service_unit"))
         now = time.time()
 
@@ -525,8 +545,25 @@ class ComplianceDatabase:
         full_name = clean_whitespace(payload.get("full_name")) or existing["full_name"]
         notes = clean_whitespace(payload.get("notes")) if "notes" in payload else existing["notes"]
         inferred_status, inferred_susp = parse_contract_from_notes(notes)
-        contract_status = clean_whitespace(payload.get("contract_status")) or (inferred_status if "notes" in payload else existing["contract_status"])
-        suspension_info = clean_whitespace(payload.get("suspension_info")) if "suspension_info" in payload else inferred_susp
+        manual_status = bool(payload.get("contract_status_manual"))
+        if "contract_status" in payload:
+            raw_status = clean_whitespace(payload.get("contract_status"))
+            if raw_status == "active" and not manual_status and "notes" in payload and inferred_status != "active":
+                contract_status = inferred_status
+            else:
+                contract_status = raw_status or existing["contract_status"]
+        elif "notes" in payload and (inferred_status != "active" or inferred_susp):
+            contract_status = inferred_status
+        else:
+            contract_status = existing["contract_status"]
+
+        if "suspension_info" in payload:
+            raw_susp = clean_whitespace(payload.get("suspension_info"))
+            suspension_info = raw_susp if raw_susp else (inferred_susp if contract_status != "active" else "")
+        elif contract_status == "active" and inferred_status != "active":
+            suspension_info = ""
+        else:
+            suspension_info = inferred_susp or existing["suspension_info"]
         service_unit = clean_whitespace(payload.get("service_unit")) if "service_unit" in payload else existing["service_unit"]
         now = time.time()
 
@@ -806,7 +843,7 @@ class ComplianceDatabase:
         date_to = parse_date(payload.get("date_to"))
         if not name or not date_to:
             raise ValueError("Campaign name and end date are required.")
-        include_overdue = bool(payload.get("include_overdue", True))
+        include_overdue = bool(payload.get("include_overdue", False))
         exclude_inactive = bool(payload.get("exclude_inactive", True))
         department = clean_whitespace(payload.get("department"))
         service_unit = clean_whitespace(payload.get("service_unit"))
@@ -857,6 +894,7 @@ class ComplianceDatabase:
                 return False
             snap = self._capture_snapshot()
             self._conn.execute("DELETE FROM campaigns WHERE id = ?", (campaign_id,))
+            self._conn.execute("DELETE FROM email_templates WHERE scope LIKE ?", (f"campaign:{campaign_id}:%",))
             self._log_with_undo("CAMPAIGN_DELETE", f"Deleted campaign '{row['name']}'.", snap)
             self._conn.commit()
             return True
@@ -988,6 +1026,92 @@ class ComplianceDatabase:
 
     def get_contacts_map(self) -> Dict[str, Dict[str, str]]:
         return {c["service_unit"]: c for c in self.list_contacts()}
+
+    def get_email_templates(self, lang: str = "en", campaign_id: Optional[int] = None) -> Dict[str, Any]:
+        l = "ro" if lang == "ro" else "en"
+        with self._lock:
+            row = self._conn.execute(
+                "SELECT subject, body FROM email_templates WHERE scope = ?",
+                (f"global:{l}",),
+            ).fetchone()
+            global_obj = (
+                {"subject": row["subject"], "body": row["body"], "is_custom": True}
+                if row
+                else {"subject": "", "body": "", "is_custom": False}
+            )
+            overrides: Dict[str, Dict[str, str]] = {}
+            if campaign_id is not None:
+                prefix = f"campaign:{int(campaign_id)}:{l}:"
+                ov_rows = self._conn.execute(
+                    "SELECT scope, subject, body FROM email_templates WHERE scope LIKE ?",
+                    (f"{prefix}%",),
+                ).fetchall()
+                for ov in ov_rows:
+                    unit = ov["scope"][len(prefix):]
+                    if unit:
+                        overrides[unit] = {"subject": ov["subject"], "body": ov["body"]}
+            return {"global": global_obj, "overrides": overrides}
+
+    def save_global_email_template(
+        self, lang: str, subject: str, body: str, reset: bool = False
+    ) -> Dict[str, Any]:
+        l = "ro" if lang == "ro" else "en"
+        scope = f"global:{l}"
+        now = time.time()
+        with self._lock:
+            if reset or (not subject.strip() and not body.strip()):
+                self._conn.execute("DELETE FROM email_templates WHERE scope = ?", (scope,))
+                self._log("EMAIL_TEMPLATE_UPDATE", f"Reset global {l.upper()} email template to default.")
+            else:
+                self._conn.execute(
+                    """
+                    INSERT INTO email_templates (scope, subject, body, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(scope) DO UPDATE SET
+                        subject = excluded.subject,
+                        body = excluded.body,
+                        updated_at = excluded.updated_at
+                    """,
+                    (scope, subject, body, now),
+                )
+                self._log("EMAIL_TEMPLATE_UPDATE", f"Updated global {l.upper()} email template.")
+            self._conn.commit()
+        return self.get_email_templates(l)
+
+    def save_service_email_override(
+        self,
+        campaign_id: int,
+        lang: str,
+        service_unit: str,
+        subject: str,
+        body: str,
+        reset: bool = False,
+    ) -> Dict[str, Any]:
+        l = "ro" if lang == "ro" else "en"
+        unit = clean_whitespace(service_unit)
+        if not unit:
+            raise ValueError("Service unit is required.")
+        scope = f"campaign:{int(campaign_id)}:{l}:{unit}"
+        now = time.time()
+        with self._lock:
+            if reset or (not subject.strip() and not body.strip()):
+                self._conn.execute("DELETE FROM email_templates WHERE scope = ?", (scope,))
+                self._log("EMAIL_DRAFT_UPDATE", f"Reverted draft for '{unit}' to global template.")
+            else:
+                self._conn.execute(
+                    """
+                    INSERT INTO email_templates (scope, subject, body, updated_at)
+                    VALUES (?, ?, ?, ?)
+                    ON CONFLICT(scope) DO UPDATE SET
+                        subject = excluded.subject,
+                        body = excluded.body,
+                        updated_at = excluded.updated_at
+                    """,
+                    (scope, subject, body, now),
+                )
+                self._log("EMAIL_DRAFT_UPDATE", f"Customized email draft for '{unit}'.")
+            self._conn.commit()
+        return self.get_email_templates(l, campaign_id=campaign_id)
 
     def upsert_contacts(self, items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         now = time.time()
@@ -1212,6 +1336,7 @@ class ComplianceDatabase:
 
         departments = sorted({e["department"] for e in employees if e["department"]})
         service_units = sorted({e["service_unit"] for e in employees if e["service_unit"]})
+        job_titles = sorted({e["job_title"] for e in employees if e["job_title"]})
 
         return {
             "summary": {
@@ -1230,6 +1355,6 @@ class ComplianceDatabase:
             "urgent_items": urgent_items[:15],
             "campaigns": campaigns,
             "contacts": contacts,
-            "filters": {"departments": departments, "service_units": service_units},
+            "filters": {"departments": departments, "service_units": service_units, "job_titles": job_titles},
             "audit_recent": self.list_audit_log(limit=10),
         }

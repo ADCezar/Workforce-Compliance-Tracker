@@ -144,10 +144,13 @@
         if (/(decedat|deceased)/.test(norm)) return ['ended', endDt ? `Decedat: ${endDt}` : 'Decedat'];
         if (/(demisie|resigned)/.test(norm)) return ['ended', endDt ? `Demisie: ${endDt}` : 'Demisie'];
         if (/(pensionare|pensionat|retired)/.test(norm)) return ['ended', endDt ? `Pensionare: ${endDt}` : 'Pensionare'];
+        if (/(acordul partilor|acord partilor)/.test(norm)) return ['ended', endDt ? `Acordul părților: ${endDt}` : 'Acordul părților'];
+        if (/(concediere|concediat|dismissed)/.test(norm)) return ['ended', endDt ? `Concediere: ${endDt}` : 'Concediere'];
+        if (/(expirare cim|expirare contract)/.test(norm)) return ['ended', endDt ? `Expirare CIM: ${endDt}` : 'Expirare CIM'];
 
         const resumeRe = /(?:incet(?:are|eaza)\s+(?:suspendare(?:\s+cim)?|ccc|cfp|cm|detasare)|revine in activitate)/;
         const normNoResume = norm.replace(new RegExp(resumeRe.source, 'g'), ' ');
-        if (/(contract incheiat|cim incheiat|contract incetat|incetare cim|incetare contract|desfacere cim|incetare|incetat|terminated|offboarded|plecat)/.test(normNoResume)) {
+        if (/(contract incheiat|cim incheiat|contract incetat|incetare cim|incetare contract|desfacere cim|incetare|incetat|lichidare|terminated|offboarded|plecat)/.test(normNoResume)) {
             return ['ended', endDt ? `Încetare CIM: ${endDt}` : 'Încetare CIM'];
         }
         const resM = norm.match(/(?:incet(?:are|eaza)\s+(?:suspendare(?:\s+cim)?|ccc|cfp|cm|detasare)|revine in activitate)(?:\D{0,24}(\d{1,2}[./-]\d{1,2}[./-]\d{4}))?/);
@@ -311,6 +314,7 @@
             }],
             contacts,
             presets: [],
+            emailTemplates: { global: {}, overrides: {} },
             audit: [{ id: 1, ts: Date.now() / 1000, action: 'SEED_DEMO', summary: 'Initialized 64 synthetic employees in Static Browser Demo.' }],
             nextEmpId: 65,
             nextCampId: 2,
@@ -326,6 +330,9 @@
             if (raw) {
                 memState = JSON.parse(raw);
                 if (!Array.isArray(memState.undoStack)) memState.undoStack = [];
+                if (!memState.emailTemplates) memState.emailTemplates = { global: {}, overrides: {} };
+                if (!memState.emailTemplates.global) memState.emailTemplates.global = {};
+                if (!memState.emailTemplates.overrides) memState.emailTemplates.overrides = {};
                 return memState;
             }
         } catch { /* ignore */ }
@@ -518,8 +525,131 @@
         return { rows, styles };
     }
 
+    const EMAIL_TEMPLATE_VARIABLES = [
+        { token: '{{compartiment}}', alias: '{{service_unit}}', label_ro: 'Nume compartiment / serviciu', label_en: 'Service unit name' },
+        { token: '{{sef_serviciu}}', alias: '{{manager_name}}', label_ro: 'Nume șef serviciu', label_en: 'Unit manager name' },
+        { token: '{{email_serviciu}}', alias: '{{manager_email}}', label_ro: 'Email șef serviciu', label_en: 'Manager email' },
+        { token: '{{tip_verificare}}', alias: '{{track}}', label_ro: 'Categorie verificare (ex. Medicina Muncii)', label_en: 'Compliance track' },
+        { token: '{{perioada}}', alias: '{{period}}', label_ro: 'Perioada ciclului', label_en: 'Cycle window' },
+        { token: '{{ciclu}}', alias: '{{cycle_name}}', label_ro: 'Denumire ciclu', label_en: 'Cycle name' },
+        { token: '{{numar_salariati}}', alias: '{{count}}', label_ro: 'Număr salariați', label_en: 'Employee count' },
+        { token: '{{lista_salariati}}', alias: '{{roster_summary}}', label_ro: 'Lista sumar salariați', label_en: 'Employee roster summary' },
+        { token: '{{fisier_atasat}}', alias: '{{attachment}}', label_ro: 'Nume fișier Excel atașat', label_en: 'Attached Excel filename' }
+    ];
+
+    function defaultEmailTemplate(lang) {
+        if (lang === 'ro') {
+            return {
+                subject: 'Programare {{tip_verificare}} — {{compartiment}} ({{perioada}})',
+                body: [
+                    'Bună ziua, {{sef_serviciu}},',
+                    '',
+                    'Vă transmitem atașat tabelul nominal ({{fisier_atasat}}) cu cei {{numar_salariati}} salariați din cadrul {{compartiment}} incluși în ciclul de programare pentru {{tip_verificare}} (perioada {{perioada}}).',
+                    '',
+                    'Vă rugăm să informați salariații din listă cu privire la programare și să ne returnați tabelul semnat de salariați și de șeful de compartiment după confirmare.',
+                    '',
+                    'Rezumat salariați ({{numar_salariati}}):',
+                    '{{lista_salariati}}',
+                    '',
+                    'Pentru orice modificări sau reprogramări (concedii, ture, indisponibilități), vă rugăm să ne răspundeți la acest email.',
+                    '',
+                    'Vă mulțumim pentru colaborare!',
+                    'Cu stimă,',
+                    'Departamentul Resurse Umane / Conformitate'
+                ].join('\n')
+            };
+        }
+        return {
+            subject: '{{track}} Scheduling — {{service_unit}} ({{period}})',
+            body: [
+                'Hello {{manager_name}},',
+                '',
+                'Please find attached the nominal roster ({{attachment}}) listing {{count}} employee(s) from {{service_unit}} scheduled for {{track}} during {{period}}.',
+                '',
+                'Kindly notify the team members below and return the signed attendance sheet (employee and unit manager signatures) once confirmed.',
+                '',
+                'Employee summary ({{count}}):',
+                '{{roster_summary}}',
+                '',
+                'If any rescheduling is needed due to leave or shift constraints, please reply directly to this email.',
+                '',
+                'Best regards,',
+                'HR Compliance Desk'
+            ].join('\n')
+        };
+    }
+
+    function formatDisplayDate(isoStr, lang) {
+        const p = parseDate(isoStr);
+        if (!p) return '-';
+        if (lang === 'ro') {
+            const [y, m, d] = p.split('-');
+            return `${d}.${m}.${y}`;
+        }
+        return p;
+    }
+
+    function renderEmailTemplate(subjTpl, bodyTpl, ctx) {
+        const lowered = {};
+        Object.keys(ctx).forEach(k => { lowered[k.toLowerCase()] = ctx[k]; });
+        const subFn = s => String(s || '').replace(/\{\{\s*([a-zA-Z0-9_]+)\s*\}\}/g, (m, k) => {
+            const lk = String(k).trim().toLowerCase();
+            return Object.prototype.hasOwnProperty.call(lowered, lk) ? lowered[lk] : m;
+        });
+        return { subject: subFn(subjTpl), body: subFn(bodyTpl) };
+    }
+
+    function buildServiceEmail(serviceName, camp, grp, trackMeta, contact, lang, globalTpl, overrideTpl) {
+        const trackLbl = cleanWs(lang === 'ro' ? (trackMeta.label_ro || trackMeta.label_en) : (trackMeta.label_en || trackMeta.slug));
+        const dFrom = formatDisplayDate(camp.date_from, lang);
+        const dTo = formatDisplayDate(camp.date_to, lang);
+        const period = (dFrom !== '-' && dTo !== '-') ? (lang === 'ro' ? `${dFrom} – ${dTo}` : `${dFrom} to ${dTo}`) : (dFrom !== '-' ? dFrom : (dTo !== '-' ? dTo : '-'));
+        const attachment = `${cleanFileName(serviceName)}.xlsx`;
+        const mgrName = cleanWs(contact?.manager_name) || (lang === 'ro' ? `echipa ${serviceName}` : `${serviceName} team`);
+        const mgrEmail = cleanWs(contact?.manager_email) || `${cleanFileName(serviceName).toLowerCase()}@example.com`;
+        const roster = grp.map((x, i) => {
+            const validDisp = formatDisplayDate(x.snapshot_valid_until, lang);
+            const schedP = parseDate(x.scheduled_date);
+            const schedDisp = schedP ? formatDisplayDate(schedP, lang) : (lang === 'ro' ? 'de stabilit' : 'TBD');
+            return lang === 'ro'
+                ? `  ${i + 1}. ${x.full_name} | Valid: ${validDisp} | Programare: ${schedDisp}`
+                : `  ${i + 1}. ${x.full_name} | Valid Until: ${validDisp} | Scheduled: ${schedDisp}`;
+        }).join('\n');
+
+        const ctx = {
+            compartiment: serviceName,
+            service_unit: serviceName,
+            sef_serviciu: mgrName,
+            manager_name: mgrName,
+            email_serviciu: mgrEmail,
+            manager_email: mgrEmail,
+            tip_verificare: trackLbl,
+            track: trackLbl,
+            perioada: period,
+            period: period,
+            ciclu: cleanWs(camp.name) || period,
+            cycle_name: cleanWs(camp.name) || period,
+            numar_salariati: String(grp.length),
+            count: String(grp.length),
+            lista_salariati: roster,
+            roster_summary: roster,
+            fisier_atasat: attachment,
+            attachment: attachment
+        };
+        const def = defaultEmailTemplate(lang);
+        const subjTpl = (overrideTpl?.subject || '').trim() ? overrideTpl.subject : ((globalTpl?.subject || '').trim() ? globalTpl.subject : def.subject);
+        const bodyTpl = (overrideTpl?.body || '').trim() ? overrideTpl.body : ((globalTpl?.body || '').trim() ? globalTpl.body : def.body);
+        const rendered = renderEmailTemplate(subjTpl, bodyTpl, ctx);
+        return { ...rendered, raw_subject: subjTpl, raw_body: bodyTpl, manager_name: mgrName, manager_email: mgrEmail, attachment };
+    }
+
+    function exportMasterRow(e, idx) {
+        const mm = e.records.occupational_health || {}, ts = e.records.traffic_safety || {};
+        return [idx + 1, e.full_name, e.service_unit, mm.exam_date || '', mm.duration_months || '', mm.valid_until || '', mm.conditional ? 'Da' : 'Nu', mm.scheduled_date || '', e.national_id, ts.exam_date || '', ts.duration_months || '', ts.valid_until || '', e.notes, e.job_title, e.department, e.email, e.phone];
+    }
+
     window.WctDemoEngine = {
-        parseCnp, addMonths, parseDate, cleanFileName, formatFa,
+        parseCnp, parseContract, addMonths, parseDate, cleanFileName, formatFa,
         getDashboard() {
             const st = loadState();
             const emps = st.employees.map(enrichEmp);
@@ -568,7 +698,11 @@
                 urgent_items: urgent.slice(0, 15),
                 campaigns: st.campaigns.map(c => ({ ...c, counts: { total: c.items.length, fa_ok_count: c.items.filter(x => x.fa_status === 'fa_ok').length, unapplied_fa_count: c.items.filter(x => x.fa_status === 'fa_ok' && !x.applied_to_master).length } })),
                 contacts: st.contacts,
-                filters: { departments: [...new Set(emps.map(e => e.department).filter(Boolean))].sort(), service_units: [...new Set(emps.map(e => e.service_unit).filter(Boolean))].sort() },
+                filters: {
+                    departments: [...new Set(emps.map(e => e.department).filter(Boolean))].sort(),
+                    service_units: [...new Set(emps.map(e => e.service_unit).filter(Boolean))].sort(),
+                    job_titles: [...new Set(emps.map(e => e.job_title).filter(Boolean))].sort()
+                },
                 audit_recent: st.audit.slice(0, 20).map(a => ({ ...a, can_undo: (st.undoStack || []).some(u => u.audit_id === a.id) }))
             };
         },
@@ -595,6 +729,12 @@
         saveEmployee(id, payload) {
             const st = loadState();
             const [cst, si] = parseContract(payload.notes);
+            const rawSt = cleanWs(payload.contract_status);
+            const manual = Boolean(payload.contract_status_manual);
+            const finalStatus = (!rawSt || (rawSt === 'active' && !manual && cst !== 'active')) ? cst : rawSt;
+            const rawSusp = cleanWs(payload.suspension_info);
+            const finalSusp = rawSusp || (finalStatus === 'active' && cst !== 'active' ? '' : si);
+            const { contract_status_manual: _ignored, ...cleanPayload } = payload;
             const recObj = {};
             for (const [k, r] of Object.entries(payload.records || {})) {
                 const dur = parseInt(r.duration_months, 10) || null;
@@ -605,10 +745,14 @@
             if (id) {
                 recordDemoUndo(st, 'EMP_UPDATE', `Updated employee ${payload.full_name}.`);
                 const idx = st.employees.findIndex(x => x.id === Number(id));
-                if (idx >= 0) st.employees[idx] = { ...st.employees[idx], ...payload, contract_status: payload.contract_status || cst, suspension_info: si, records: recObj };
+                if (idx >= 0) st.employees[idx] = { ...st.employees[idx], ...cleanPayload, contract_status: finalStatus, suspension_info: finalSusp, records: recObj };
             } else {
                 recordDemoUndo(st, 'EMP_CREATE', `Added employee ${payload.full_name}.`);
-                st.employees.push({ id: st.nextEmpId++, ...payload, contract_status: payload.contract_status || cst, suspension_info: si, records: recObj });
+                st.employees.push({ id: st.nextEmpId++, ...cleanPayload, contract_status: finalStatus, suspension_info: finalSusp, records: recObj });
+            }
+            const su = cleanWs(cleanPayload.service_unit);
+            if (su && !st.contacts.some(c => c.service_unit === su)) {
+                st.contacts.push({ service_unit: su, manager_name: '', manager_email: '' });
             }
             saveState();
         },
@@ -656,7 +800,7 @@
                 const r = e.records[p.track_slug];
                 return { id: st.nextItemId++, employee_id: e.id, track_slug: p.track_slug, snapshot_exam_date: r.exam_date, snapshot_duration: r.duration_months, snapshot_valid_until: r.valid_until, scheduled_date: r.scheduled_date, fa_status: r.scheduled_date ? 'to_notify' : 'pending', fa_note: '', applied_to_master: false };
             });
-            const camp = { id: st.nextCampId++, name: p.name, track_slug: p.track_slug, date_from: p.date_from, date_to: p.date_to, include_overdue: p.include_overdue, exclude_inactive: p.exclude_inactive, status: 'active', items };
+            const camp = { id: st.nextCampId++, name: p.name, track_slug: p.track_slug, date_from: p.date_from, date_to: p.date_to, include_overdue: Boolean(p.include_overdue), exclude_inactive: p.exclude_inactive !== false, status: 'active', items };
             recordDemoUndo(st, 'CAMPAIGN_CREATE', `Created cycle '${p.name}' (${items.length} staff).`);
             st.campaigns.unshift(camp);
             saveState();
@@ -667,6 +811,12 @@
             const camp = st.campaigns.find(c => c.id === Number(id));
             if (camp) recordDemoUndo(st, 'CAMPAIGN_DELETE', `Deleted cycle '${camp.name}'.`);
             st.campaigns = st.campaigns.filter(c => c.id !== Number(id));
+            const ovPrefix = `${Number(id)}:`;
+            if (st.emailTemplates?.overrides) {
+                Object.keys(st.emailTemplates.overrides).forEach(k => {
+                    if (k.startsWith(ovPrefix)) delete st.emailTemplates.overrides[k];
+                });
+            }
             saveState();
         },
         updateCampaignItem(cid, iid, p) {
@@ -832,33 +982,84 @@
             }
             return null;
         },
-        exportMasterBytes(lang) {
+        exportMasterBytes(lang, employeesOverride = null) {
             const st = loadState();
             const hdr = lang === 'ro'
                 ? ['Nr crt', 'Nume', 'Compartiment', 'Aptitudine', 'Durata', 'Valid', 'Cond.', 'Programare', 'Cnp', 'Siguranta', 'Durata', 'Valid', 'Observatii', 'Functie', 'Departament', 'Mail', 'Tel.']
                 : ['No.', 'Employee Name', 'Service Unit', 'Occupational Health', 'Duration (mo)', 'Valid Until', 'Conditional', 'Scheduled Date', 'National ID', 'Traffic Safety', 'Duration (mo)', 'Valid Until', 'Notes', 'Job Title', 'Division', 'Email', 'Phone'];
+            const list = Array.isArray(employeesOverride) ? employeesOverride : st.employees;
             const rows = [hdr];
-            st.employees.forEach((e, idx) => {
-                const mm = e.records.occupational_health || {}, ts = e.records.traffic_safety || {};
-                rows.push([idx + 1, e.full_name, e.service_unit, mm.exam_date || '', mm.duration_months || '', mm.valid_until || '', mm.conditional ? 'Da' : 'Nu', mm.scheduled_date || '', e.national_id, ts.exam_date || '', ts.duration_months || '', ts.valid_until || '', e.notes, e.job_title, e.department, e.email, e.phone]);
-            });
+            list.forEach((e, idx) => rows.push(exportMasterRow(e, idx)));
             return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows }]);
+        },
+        getEmailTemplates(lang, cid = null) {
+            const st = loadState();
+            const l = lang === 'ro' ? 'ro' : 'en';
+            const g = st.emailTemplates?.global?.[l];
+            const globalObj = g ? { subject: g.subject, body: g.body, is_custom: true } : { subject: '', body: '', is_custom: false };
+            const overrides = {};
+            if (cid != null) {
+                const prefix = `${Number(cid)}:${l}:`;
+                Object.entries(st.emailTemplates?.overrides || {}).forEach(([k, v]) => {
+                    if (k.startsWith(prefix)) overrides[k.slice(prefix.length)] = { subject: v.subject, body: v.body };
+                });
+            }
+            return { default: defaultEmailTemplate(l), global: globalObj, overrides, variables: EMAIL_TEMPLATE_VARIABLES };
+        },
+        saveGlobalEmailTemplate(lang, subject, body, reset = false) {
+            const st = loadState();
+            const l = lang === 'ro' ? 'ro' : 'en';
+            if (!st.emailTemplates) st.emailTemplates = { global: {}, overrides: {} };
+            if (reset || (!String(subject || '').trim() && !String(body || '').trim())) {
+                delete st.emailTemplates.global[l];
+            } else {
+                st.emailTemplates.global[l] = { subject: String(subject || ''), body: String(body || '') };
+            }
+            saveState();
+            return this.getEmailTemplates(l);
+        },
+        saveServiceEmailOverride(cid, lang, serviceUnit, subject, body, reset = false) {
+            const st = loadState();
+            const l = lang === 'ro' ? 'ro' : 'en';
+            const unit = cleanWs(serviceUnit);
+            if (!st.emailTemplates) st.emailTemplates = { global: {}, overrides: {} };
+            const key = `${Number(cid)}:${l}:${unit}`;
+            if (reset || (!String(subject || '').trim() && !String(body || '').trim())) {
+                delete st.emailTemplates.overrides[key];
+            } else {
+                st.emailTemplates.overrides[key] = { subject: String(subject || ''), body: String(body || '') };
+            }
+            saveState();
+            return this.getEmailTemplates(l, cid);
         },
         dispatchPreview(cid, lang) {
             const camp = this.getCampaign(cid);
             if (!camp) return [];
             const st = loadState();
-            const tMeta = st.tracks.find(t => t.slug === camp.track_slug) || { label_en: camp.track_slug, label_ro: camp.track_slug };
-            const tLbl = lang === 'ro' ? (camp.track_slug === 'occupational_health' ? 'Aptitudine' : tMeta.label_ro) : tMeta.label_en;
+            const l = lang === 'ro' ? 'ro' : 'en';
+            const tMeta = st.tracks.find(t => t.slug === camp.track_slug) || { slug: camp.track_slug, label_en: camp.track_slug, label_ro: camp.track_slug };
             const cMap = new Map(st.contacts.map(c => [c.service_unit, c]));
+            const tpl = this.getEmailTemplates(l, cid);
+            const globalTpl = tpl.global.is_custom ? tpl.global : null;
             const groups = {};
-            camp.items.forEach(it => { const u = it.service_unit || 'Unassigned'; (groups[u] || (groups[u] = [])).push(it); });
+            camp.items.forEach(it => { const u = it.service_unit || (l === 'ro' ? 'Nealocat' : 'Unassigned'); (groups[u] || (groups[u] = [])).push(it); });
             return Object.keys(groups).sort().map(u => {
                 const grp = groups[u];
                 const ct = cMap.get(u) || {};
-                const subject = lang === 'ro' ? `[Conformitate] Programare ${tLbl} — ${u}` : `[Compliance] ${tLbl} Schedule — ${u}`;
-                const body = (lang === 'ro' ? `Bună ziua (${u}),\n\nAtașat ${grp.length} salariați pentru ${tLbl}:\n` : `Hello (${u}),\n\nPlease find ${grp.length} employee(s) for ${tLbl}:\n`) + grp.map((x, i) => `  ${i + 1}. ${x.full_name} (Valid: ${x.snapshot_valid_until || '-'})`).join('\n');
-                return { service_unit: u, manager_name: ct.manager_name || '', manager_email: ct.manager_email || `${cleanFileName(u).toLowerCase()}@example.com`, count: grp.length, attachment: `${cleanFileName(u)}.xlsx`, subject, body };
+                const ov = tpl.overrides[u] || null;
+                const built = buildServiceEmail(u, camp, grp, tMeta, ct, l, globalTpl, ov);
+                return {
+                    service_unit: u,
+                    manager_name: ct.manager_name || '',
+                    manager_email: built.manager_email,
+                    count: grp.length,
+                    attachment: built.attachment,
+                    subject: built.subject,
+                    body: built.body,
+                    is_custom: Boolean(ov),
+                    raw_subject: built.raw_subject,
+                    raw_body: built.raw_body
+                };
             });
         },
         saveContacts(contacts) {
