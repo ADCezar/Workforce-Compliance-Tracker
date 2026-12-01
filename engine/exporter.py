@@ -640,9 +640,19 @@ def export_master_xlsx(
                 "Conditional", "Scheduled Date", "National ID", "Traffic Safety", "Duration (mo)", "Valid Until",
                 "Notes", "Job Title", "Division", "Email", "Phone",
             ]
+        extra_meta_cols: List[Tuple[Dict[str, Any], int, bool]] = []
+        extra_center_cols: Set[int] = set()
         for et in extra_tracks:
             lbl = et["label_ro"] if lang == "ro" else et["label_en"]
+            base_idx = len(headers) + 1
             headers.extend([lbl, f"{lbl} Durata" if lang == "ro" else f"{lbl} Duration", f"{lbl} Valid"])
+            valid_col_idx = base_idx + 2
+            has_cond = bool(et.get("has_conditional"))
+            extra_center_cols.update({base_idx, base_idx + 1, valid_col_idx})
+            if has_cond:
+                headers.append(f"{lbl} Cond.")
+                extra_center_cols.add(base_idx + 3)
+            extra_meta_cols.append((et, valid_col_idx, has_cond))
 
         ws.append(headers)
         for idx, emp in enumerate(employees, start=1):
@@ -669,14 +679,21 @@ def export_master_xlsx(
                 safe_excel_text(emp.get("email", "")),
                 safe_excel_text(emp.get("phone", "")),
             ]
-            for et in extra_tracks:
+            for et, _vcol, has_cond in extra_meta_cols:
                 er = recs.get(et["slug"]) or {}
                 row.extend([_excel_date(er.get("exam_date")), er.get("duration_months") or "", _excel_date(er.get("valid_until"))])
+                if has_cond:
+                    er_cond = ("Da" if lang == "ro" else "Yes") if er.get("conditional") else ("Nu" if lang == "ro" else "No")
+                    row.append(er_cond if er else "")
             ws.append(row)
             if mm.get("valid_until"):
                 _apply_validity_highlight(ws.cell(row=idx + 1, column=6), mm.get("valid_until"))
             if ts.get("valid_until"):
                 _apply_validity_highlight(ws.cell(row=idx + 1, column=12), ts.get("valid_until"))
+            for et, valid_col_idx, _has_cond in extra_meta_cols:
+                er = recs.get(et["slug"]) or {}
+                if er.get("valid_until"):
+                    _apply_validity_highlight(ws.cell(row=idx + 1, column=valid_col_idx), er.get("valid_until"))
         _style_worksheet(
             ws,
             headers,
@@ -689,7 +706,7 @@ def export_master_xlsx(
                 9: 16, 10: 14, 11: 8, 12: 14, 13: 24, 14: 20, 15: 22, 16: 24, 17: 14,
             },
             default_max_width=22,
-            center_cols={1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17},
+            center_cols={1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 17} | extra_center_cols,
             landscape=True,
             date_format=date_fmt,
         )
@@ -699,9 +716,19 @@ def export_master_xlsx(
             if lang == "ro"
             else ["No.", "Employee Name", "Service Unit", "Division", "Job Title", "National ID", "Email", "Phone", "Notes"]
         )
+        custom_meta_cols: List[Tuple[Dict[str, Any], int, bool]] = []
+        custom_center_cols: Set[int] = {1, 6, 8}
         for tr in tracks:
             lbl = tr["label_ro"] if lang == "ro" else tr["label_en"]
+            base_idx = len(headers) + 1
             headers.extend([lbl, "Durata" if lang == "ro" else "Duration (mo)", "Valid" if lang == "ro" else "Valid Until"])
+            valid_col_idx = base_idx + 2
+            has_cond = bool(tr.get("has_conditional"))
+            custom_center_cols.update({base_idx, base_idx + 1, valid_col_idx})
+            if has_cond:
+                headers.append(f"{lbl} Cond.")
+                custom_center_cols.add(base_idx + 3)
+            custom_meta_cols.append((tr, valid_col_idx, has_cond))
         ws.append(headers)
         for idx, emp in enumerate(employees, start=1):
             recs = emp.get("records") or {}
@@ -716,16 +743,23 @@ def export_master_xlsx(
                 safe_excel_text(emp.get("phone", "")),
                 safe_excel_text(emp.get("notes", "")),
             ]
-            for tr in tracks:
+            for tr, _vcol, has_cond in custom_meta_cols:
                 rec = recs.get(tr["slug"]) or {}
                 row.extend([_excel_date(rec.get("exam_date")), rec.get("duration_months") or "", _excel_date(rec.get("valid_until"))])
+                if has_cond:
+                    r_cond = ("Da" if lang == "ro" else "Yes") if rec.get("conditional") else ("Nu" if lang == "ro" else "No")
+                    row.append(r_cond if rec else "")
             ws.append(row)
+            for tr, valid_col_idx, _has_cond in custom_meta_cols:
+                rec = recs.get(tr["slug"]) or {}
+                if rec.get("valid_until"):
+                    _apply_validity_highlight(ws.cell(row=idx + 1, column=valid_col_idx), rec.get("valid_until"))
         _style_worksheet(
             ws,
             headers,
             min_widths={1: 6, 2: 18, 3: 20},
             default_max_width=24,
-            center_cols={1, 6, 8},
+            center_cols=custom_center_cols,
             landscape=True,
             date_format=date_fmt,
         )

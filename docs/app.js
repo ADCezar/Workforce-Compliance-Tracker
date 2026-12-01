@@ -8,6 +8,7 @@
         smtp: { configured: false, host: '', from_email: 'compliance@example.com' },
         lang: localStorage.getItem('wct_lang') === 'ro' ? 'ro' : 'en',
         theme: localStorage.getItem('wct_theme') === 'dark' ? 'dark' : 'light',
+        railCollapsed: localStorage.getItem('wct_rail_collapsed') === '1',
         activeTab: 'overview',
         dashboard: null,
         employees: [],
@@ -120,6 +121,25 @@
             : (app.lang === 'ro' ? 'Întunecat' : 'Dark');
     }
 
+    function applyRailCollapsed(collapsed) {
+        app.railCollapsed = Boolean(collapsed);
+        localStorage.setItem('wct_rail_collapsed', app.railCollapsed ? '1' : '0');
+        const rail = $('leftRail');
+        const btn = $('railCollapseBtn');
+        if (rail) rail.classList.toggle('collapsed', app.railCollapsed);
+        if (btn) {
+            btn.setAttribute('aria-expanded', app.railCollapsed ? 'false' : 'true');
+            const chev = btn.querySelector('.collapse-chevron');
+            if (chev) chev.textContent = app.railCollapsed ? '›' : '‹';
+            const labelTxt = app.railCollapsed
+                ? (app.lang === 'ro' ? 'Extinde meniul' : 'Expand sidebar')
+                : (app.lang === 'ro' ? 'Restrânge meniul' : 'Collapse sidebar');
+            if (app.railCollapsed) btn.setAttribute('aria-label', labelTxt);
+            else btn.removeAttribute('aria-label');
+            btn.title = labelTxt;
+        }
+    }
+
     function applyLanguage(lang) {
         app.lang = lang === 'ro' ? 'ro' : 'en';
         localStorage.setItem('wct_lang', app.lang);
@@ -128,6 +148,7 @@
         $('viewTitle').textContent = t(TITLE_MAP[app.activeTab] || 'navOverview');
         $('viewSubtitle').textContent = t(SUB_MAP[app.activeTab] || 'subOverview');
         applyTheme(app.theme);
+        applyRailCollapsed(app.railCollapsed);
         if (app.dashboard) renderAll();
     }
 
@@ -170,7 +191,28 @@
         const urgentCnt = s.overdue_checks + s.due_30_checks;
         $('navUrgentBadge').textContent = urgentCnt;
         $('navUrgentBadge').classList.toggle('hidden', urgentCnt === 0);
-        $('railAlertText').textContent = `${s.overdue_checks} / ${s.due_30_checks}`;
+        if ($('railAlertText')) $('railAlertText').textContent = `${s.overdue_checks} / ${s.due_30_checks}`;
+        if ($('railOverdueCount')) $('railOverdueCount').textContent = s.overdue_checks;
+        if ($('railDue30Count')) $('railDue30Count').textContent = s.due_30_checks;
+
+        // Section context headers
+        const ro = app.lang === 'ro';
+        const dateStr = new Date().toLocaleDateString(ro ? 'ro-RO' : 'en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+        if ($('overviewDateMeta')) {
+            $('overviewDateMeta').textContent = ro
+                ? `La data de ${dateStr} · Doar contracte active`
+                : `As of ${dateStr} · Active contracts only`;
+        }
+        if ($('overviewActivePill')) {
+            $('overviewActivePill').textContent = ro
+                ? `${s.active_employees} salariați activi`
+                : `${s.active_employees} active employees`;
+        }
+        if ($('empDirectorySummary')) {
+            $('empDirectorySummary').textContent = ro
+                ? `${s.total_employees} salariați · ${s.active_employees} activi · ${s.suspended_employees} suspendați · ${s.ended_employees} încheiați`
+                : `${s.total_employees} employees · ${s.active_employees} active · ${s.suspended_employees} suspended · ${s.ended_employees} ended`;
+        }
 
         // KPI strip
         $('kpiActive').textContent = s.active_employees;
@@ -202,27 +244,41 @@
     function renderTrackHealth(tracks) {
         const host = $('trackHealthList');
         host.innerHTML = '';
+        const ro = app.lang === 'ro';
         tracks.forEach(tr => {
             const c = tr.counts || {};
             const total = Math.max(1, (c.valid || 0) + (c.due_60 || 0) + (c.due_30 || 0) + (c.overdue || 0));
+            const altLabel = ro ? (tr.label_en || '') : (tr.label_ro || '');
             const card = document.createElement('div');
             card.className = 'track-bar-card';
             card.innerHTML = `
                 <div class="track-bar-top">
-                    <span><span class="status-dot" style="background:${esc(tr.color)};margin-right:6px;"></span>${esc(trackName(tr))}</span>
-                    <span class="muted small">${c.enrolled || 0} ${app.lang === 'ro' ? 'înrolați' : 'enrolled'}${c.conditional ? ` · ${c.conditional} Cond.` : ''}</span>
+                    <span><span class="status-dot" style="background:${esc(tr.color)};margin-right:7px;"></span>${esc(trackName(tr))}</span>
                 </div>
+                <div class="track-bar-sub">${esc(altLabel)}${altLabel ? ' · ' : ''}${c.enrolled || 0} ${ro ? 'înrolați' : 'enrolled'}${c.conditional ? ` · ${c.conditional} ${ro ? 'condiționat' : 'conditional'}` : ''}</div>
                 <div class="stacked-bar">
                     <span class="seg-valid" style="width:${((c.valid || 0) / total) * 100}%"></span>
                     <span class="seg-due60" style="width:${((c.due_60 || 0) / total) * 100}%"></span>
                     <span class="seg-due30" style="width:${((c.due_30 || 0) / total) * 100}%"></span>
                     <span class="seg-overdue" style="width:${((c.overdue || 0) / total) * 100}%"></span>
                 </div>
-                <div class="track-legend">
-                    <span><strong style="color:var(--danger-ink)">${c.overdue || 0}</strong> ${stateLabel('overdue')}</span>
-                    <span><strong style="color:var(--warn-ink)">${c.due_30 || 0}</strong> ${stateLabel('due_30')}</span>
-                    <span><strong style="color:var(--info-ink)">${c.due_60 || 0}</strong> ${stateLabel('due_60')}</span>
-                    <span><strong style="color:var(--success-ink)">${c.valid || 0}</strong> ${stateLabel('valid')}</span>
+                <div class="track-legend-grid">
+                    <div>
+                        <span class="track-legend-num" style="color:var(--success-ink)">${c.valid || 0}</span>
+                        <span class="track-legend-lbl">${stateLabel('valid')}</span>
+                    </div>
+                    <div>
+                        <span class="track-legend-num" style="color:var(--info-ink)">${c.due_60 || 0}</span>
+                        <span class="track-legend-lbl">${stateLabel('due_60')}</span>
+                    </div>
+                    <div>
+                        <span class="track-legend-num" style="color:var(--warn-ink)">${c.due_30 || 0}</span>
+                        <span class="track-legend-lbl">${stateLabel('due_30')}</span>
+                    </div>
+                    <div>
+                        <span class="track-legend-num" style="color:var(--danger-ink)">${c.overdue || 0}</span>
+                        <span class="track-legend-lbl">${stateLabel('overdue')}</span>
+                    </div>
                 </div>`;
             host.appendChild(card);
         });
@@ -330,6 +386,9 @@
             { val: 'suspended', lbl: contractLabel('suspended') },
             { val: 'ended', lbl: contractLabel('ended') }
         ], app.empFilters.contract_status);
+        if ($('clearEmpFiltersBtn')) {
+            $('clearEmpFiltersBtn').disabled = !Object.values(app.empFilters).some(Boolean);
+        }
 
         // Bulk service filter + campaign track select
         fill($('campBulkUnit'), ro ? 'Toate Compartimentele' : 'All Service Units', d.filters.service_units, '');
@@ -468,9 +527,21 @@
         const untilLbl = $('empSuspUntilLabel');
         const reasonLbl = $('empSuspReasonLabel');
         const reasonIn = $('empSuspReason');
+        const titleEl = $('empSuspPanelTitle');
+        const noteEl = $('empSuspPanelNote');
+        const eyebrowEl = $('empDrawerEyebrow');
         if (!panel) return;
         const show = st === 'suspended' || st === 'ended';
         panel.classList.toggle('hidden', !show);
+        panel.classList.toggle('panel-suspended', st === 'suspended');
+        panel.classList.toggle('panel-ended', st === 'ended');
+        if (titleEl) titleEl.textContent = st === 'ended' ? t('endPanelTitle') : t('suspPanelTitle');
+        if (noteEl) noteEl.textContent = st === 'ended' ? t('endPanelNote') : t('suspPanelNote');
+        if (eyebrowEl) {
+            eyebrowEl.textContent = st === 'ended'
+                ? t('drawerEyebrowEnded')
+                : (st === 'suspended' ? t('drawerEyebrowSusp') : t('drawerEyebrow'));
+        }
         if (fromWrap) fromWrap.classList.toggle('hidden', st === 'ended');
         if (untilLbl) untilLbl.textContent = st === 'ended' ? t('lblEndDate') : t('lblSuspUntil');
         if (reasonLbl) reasonLbl.textContent = st === 'ended' ? t('lblEndReasonOnly') : t('lblSuspReasonOnly');
@@ -781,7 +852,14 @@
             ['notes', 'Identity: Notes / Suspension (Observatii)']
         ];
         const trackOpts = [];
-        p.detected_tracks.forEach(tr => {
+        const trackBySlug = new Map();
+        (app.dashboard?.tracks || []).forEach(tr => { trackBySlug.set(tr.slug, tr); });
+        (p.detected_tracks || []).forEach(tr => {
+            if (!trackBySlug.has(tr.slug)) trackBySlug.set(tr.slug, tr);
+        });
+        const mergedTracks = [...trackBySlug.values()];
+        p.all_tracks = mergedTracks;
+        mergedTracks.forEach(tr => {
             const lbl = trackName(tr);
             trackOpts.push([`track.${tr.slug}.exam_date`, `Track [${lbl}]: Exam Date`]);
             trackOpts.push([`track.${tr.slug}.duration_months`, `Track [${lbl}]: Duration (Months)`]);
@@ -818,6 +896,7 @@
 
     function renderContacts(contacts) {
         const banner = $('smtpStatusBanner');
+        banner.classList.toggle('smtp-ok', Boolean(app.backendOnline && app.smtp.configured));
         if (!app.backendOnline) {
             banner.textContent = app.lang === 'ro'
                 ? 'Static Browser Demo: poți edita contactele și descărca draft-uri Outlook (.eml .zip). Trimiterea automată SMTP necesită rularea serverului local cu .env configurat.'
@@ -915,14 +994,14 @@
             const card = document.createElement('div');
             card.className = 'dispatch-card';
             const statusBadge = p.is_custom
-                ? `<span class="badge badge-fa_ok">${ro ? 'Personalizat' : 'Custom Draft'}</span>`
-                : `<span class="badge badge-pending">${ro ? 'Șablon Global' : 'Global'}</span>`;
+                ? `<span class="badge badge-due_30">${ro ? 'Personalizat' : 'Custom Draft'}</span>`
+                : `<span class="badge badge-due_60">${ro ? 'Șablon Global' : 'Global Template'}</span>`;
             card.innerHTML = `
                 <div class="toolbar-row">
                     <strong>${esc(p.service_unit)}</strong>
-                    <div class="btn-group">
+                    <div class="btn-group wrap">
                         ${statusBadge}
-                        <span class="badge badge-due_60">${p.count} · ${esc(p.attachment)}</span>
+                        <span class="badge badge-pending">${p.count} · ${esc(p.attachment)}</span>
                         <button type="button" class="btn btn-outline btn-xs toggle-draft-edit-btn">${ro ? 'Editează Draft' : 'Edit Draft'}</button>
                     </div>
                 </div>
@@ -999,15 +1078,22 @@
     function renderTracksManage(tracks) {
         const host = $('tracksManageList');
         host.innerHTML = '';
+        const ro = app.lang === 'ro';
         tracks.forEach(tr => {
             const row = document.createElement('div');
-            row.className = 'urgent-row';
+            row.className = 'track-manage-card';
+            const primary = ro ? (tr.label_ro || tr.label_en) : (tr.label_en || tr.slug);
+            const secondary = ro ? (tr.label_en || '') : (tr.label_ro || '');
             row.innerHTML = `
-                <div>
-                    <div class="strong"><span class="status-dot" style="background:${esc(tr.color)};margin-right:6px;"></span>${esc(tr.label_en)} / ${esc(tr.label_ro)}</div>
-                    <div class="small muted mono">${esc(tr.slug)}${tr.has_conditional ? ' · Conditional supported' : ''}</div>
+                <div class="toolbar-row">
+                    <div>
+                        <div class="strong" style="color:${esc(tr.color)}">${esc(primary)}</div>
+                        ${secondary ? `<div class="small muted">${esc(secondary)}</div>` : ''}
+                        <div class="small muted mono">${esc(tr.slug)}</div>
+                    </div>
+                    <span class="badge badge-due_60">${tr.has_conditional ? (ro ? 'Suportă Cond.' : 'Conditional supported') : (ro ? 'Valabilitate standard' : 'Standard validity')}</span>
                 </div>
-                <button type="button" class="btn btn-danger-outline btn-xs del-trk-btn">${t('btnDelete')}</button>`;
+                <button type="button" class="btn btn-danger-soft btn-xs btn-block del-trk-btn">${t('btnDelete')}</button>`;
             row.querySelector('.del-trk-btn').addEventListener('click', async () => {
                 if (app.backendOnline) await apiJson(`/api/tracks/${encodeURIComponent(tr.slug)}`, { method: 'DELETE' });
                 else DEMO.deleteTrack(tr.slug);
@@ -1079,15 +1165,25 @@
         const res = app.backendOnline
             ? await apiJson('/api/campaigns/preview', { method: 'POST', body: JSON.stringify(payload) })
             : DEMO.previewCampaign(payload);
-        $('campMatchPreview').textContent = app.lang === 'ro'
-            ? `${res.count} salariați eligibili pentru acest ciclu`
-            : `${res.count} matching employee(s) for this cycle`;
+        const ro = app.lang === 'ro';
+        const trkSel = $('campTrackSelect');
+        const trkName = trkSel?.options[trkSel.selectedIndex]?.text || '';
+        const incOv = payload.include_overdue
+            ? (ro ? 'expirările anterioare incluse' : 'overdue included')
+            : (ro ? 'expirările anterioare excluse' : 'overdue excluded');
+        const excIn = payload.exclude_inactive
+            ? (ro ? 'suspendați/încheiați excluși' : 'suspended/ended excluded')
+            : (ro ? 'inclusiv inactivi' : 'inactive included');
+        $('campMatchPreview').innerHTML = `
+            <strong>${res.count} ${ro ? 'salariați eligibili' : 'employees match'}</strong>
+            <div class="small">${esc(trkName)} · ${esc(incOv)} · ${esc(excIn)}</div>`;
     }
 
     function openCampaignModal(days = 62) {
         app.campNameManual = false;
         $('campIncludeOverdue').checked = false;
         $('campExcludeInactive').checked = true;
+        document.querySelectorAll('.quick-win-btn').forEach(b => b.classList.toggle('active', Number(b.dataset.days) === days));
         const now = new Date();
         const end = new Date();
         end.setDate(end.getDate() + days);
@@ -1108,6 +1204,7 @@
 
     function wireEvents() {
         document.querySelectorAll('#mainNav .nav-item').forEach(b => b.addEventListener('click', () => switchTab(b.dataset.tab)));
+        $('railCollapseBtn')?.addEventListener('click', () => applyRailCollapsed(!app.railCollapsed));
         $('mobileNavBtn').addEventListener('click', () => { $('leftRail').classList.add('open'); $('navBackdrop').classList.remove('hidden'); });
         $('navBackdrop').addEventListener('click', () => { $('leftRail').classList.remove('open'); $('navBackdrop').classList.add('hidden'); });
 
@@ -1170,8 +1267,25 @@
         $('exportMasterCsvBtn').addEventListener('click', () => {
             if (app.backendOnline) window.location.href = `/api/employees/export?format=csv&lang=${app.lang}`;
             else {
-                const cols = ['id', 'full_name', 'service_unit', 'department', 'job_title', 'national_id', 'email', 'phone', 'contract_status', 'notes'];
-                const lines = [cols.join(','), ...app.employees.map(e => cols.map(c => `"${String(e[c] ?? '').replace(/"/g, '""')}"`).join(','))];
+                const baseCols = ['id', 'full_name', 'service_unit', 'department', 'job_title', 'national_id', 'email', 'phone', 'contract_status', 'notes'];
+                const trks = app.dashboard?.tracks || [];
+                const trCols = [];
+                trks.forEach(t => trCols.push(`${t.slug}_exam_date`, `${t.slug}_duration_months`, `${t.slug}_valid_until`, `${t.slug}_conditional`));
+                const allHdr = [...baseCols, ...trCols];
+                const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+                const lines = [
+                    allHdr.join(','),
+                    ...app.employees.map(e => {
+                        const base = baseCols.map(c => escCsv(e[c]));
+                        const recs = e.records || {};
+                        const extras = [];
+                        trks.forEach(t => {
+                            const r = recs[t.slug] || {};
+                            extras.push(escCsv(r.exam_date || ''), escCsv(r.duration_months || ''), escCsv(r.valid_until || ''), escCsv(r.conditional ? '1' : '0'));
+                        });
+                        return [...base, ...extras].join(',');
+                    })
+                ];
                 downloadBlob(lines.join('\n'), 'workforce_master.csv', 'text/csv;charset=utf-8');
             }
         });
@@ -1309,6 +1423,7 @@
         });
         $('campNameInput').addEventListener('input', () => { app.campNameManual = true; });
         document.querySelectorAll('.quick-win-btn').forEach(btn => btn.addEventListener('click', () => {
+            document.querySelectorAll('.quick-win-btn').forEach(b => b.classList.toggle('active', b === btn));
             const end = new Date(); end.setDate(end.getDate() + Number(btn.dataset.days));
             $('campToInput').value = `${end.getFullYear()}-${String(end.getMonth() + 1).padStart(2, '0')}-${String(end.getDate()).padStart(2, '0')}`;
             syncCampaignDefaultName();
@@ -1373,7 +1488,18 @@
         });
         $('commitImportBtn').addEventListener('click', async () => {
             if (!app.importPreview || !app.importPayload) return;
-            const spec = { columns: app.importPreview.columns, tracks: app.importPreview.detected_tracks };
+            const usedSlugs = new Set();
+            app.importPreview.columns.forEach(c => {
+                if (String(c.target_field || '').startsWith('track.')) {
+                    const slug = c.target_field.split('.')[1];
+                    if (slug) usedSlugs.add(slug);
+                }
+            });
+            const candidateTracks = app.importPreview.all_tracks || app.importPreview.detected_tracks || [];
+            const selectedTracks = usedSlugs.size
+                ? candidateTracks.filter(t => usedSlugs.has(t.slug))
+                : (app.importPreview.detected_tracks || []);
+            const spec = { columns: app.importPreview.columns, tracks: selectedTracks };
             const mode = $('importModeSelect').value;
             let res;
             if (app.backendOnline) {
@@ -1391,9 +1517,19 @@
                 res = DEMO.commitImport(app.importPreview.rows, app.importPreview.headers, spec, mode);
             }
             $('importPreviewSection').classList.add('hidden');
-            showToast(app.lang === 'ro'
-                ? `Import reușit! ${res.hygiene.imported_rows} înregistrări curățate și salvate.`
-                : `Imported & cleaned ${res.hygiene.imported_rows} record(s).`);
+            const rStat = res.result || {};
+            if (mode === 'merge') {
+                const up = rStat.updated ?? 0;
+                const ins = rStat.inserted ?? 0;
+                const sk = rStat.skipped ?? 0;
+                showToast(app.lang === 'ro'
+                    ? `Merge reușit: ${up} actualizați, ${ins} adăugați${sk ? `, ${sk} omiși (CNP negăsit fără nume)` : ''}.`
+                    : `Merged cleanly: ${up} updated, ${ins} inserted${sk ? `, ${sk} skipped` : ''}.`);
+            } else {
+                showToast(app.lang === 'ro'
+                    ? `Import reușit! ${res.hygiene.imported_rows} înregistrări curățate și salvate.`
+                    : `Imported & cleaned ${res.hygiene.imported_rows} record(s).`);
+            }
             await refreshWorkspace();
             switchTab('employees');
         });
@@ -1482,12 +1618,13 @@
             app.backendOnline = false;
         }
         $('runtimeBadge').innerHTML = app.backendOnline
-            ? '<span class="status-dot dot-green"></span><span>LOCAL ENGINE</span>'
-            : '<span class="status-dot dot-blue"></span><span>BROWSER DEMO</span>';
+            ? '<span class="status-dot dot-green"></span><span class="runtime-text">LOCAL ENGINE</span>'
+            : '<span class="status-dot dot-blue"></span><span class="runtime-text">BROWSER DEMO</span>';
         $('hostedDemoNotice').classList.toggle('hidden', app.backendOnline);
 
         applyLanguage(app.lang);
         applyTheme(app.theme);
+        applyRailCollapsed(app.railCollapsed);
         wireEvents();
         await refreshWorkspace();
     }

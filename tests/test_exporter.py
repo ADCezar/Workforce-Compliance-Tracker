@@ -14,6 +14,7 @@ from engine.exporter import (
     clean_file_name,
     clean_sheet_name,
     export_campaign_tracker_xlsx,
+    export_employees_csv,
     export_master_xlsx,
     export_service_eml_zip,
     export_signoff_multisheet_xlsx,
@@ -285,6 +286,49 @@ class TestExporter(unittest.TestCase):
         self.assertEqual(fleet_msg["Subject"], "CUSTOM Fleet Dispatch — Elena Ionescu")
         fleet_body = fleet_msg.get_body(preferencelist=("plain",)).get_content()
         self.assertIn("Mesaj dedicat pentru Elena Ionescu (Fleet Dispatch, 1 salariat).", fleet_body)
+
+    def test_custom_track_export_master_xlsx_and_csv(self) -> None:
+        tracks = [
+            self.track,
+            {"slug": "traffic_safety", "label_en": "Traffic Safety", "label_ro": "Siguranța Circulației", "has_conditional": False},
+            {"slug": "fire_safety", "label_en": "Fire Safety", "label_ro": "Instructaj PSI", "has_conditional": True},
+        ]
+        past_due = (datetime.date.today() - datetime.timedelta(days=20)).isoformat()
+        emps = [
+            {
+                "id": 1,
+                "full_name": "Elena Stan",
+                "service_unit": "Mentenanta",
+                "department": "Tehnic",
+                "job_title": "Inginer",
+                "national_id": "2900101123456",
+                "email": "elena@example.com",
+                "phone": "0700000001",
+                "contract_status": "active",
+                "notes": "",
+                "records": {
+                    "occupational_health": {"exam_date": "2026-01-20", "duration_months": 12, "valid_until": "2027-01-20", "conditional": False, "scheduled_date": ""},
+                    "traffic_safety": {"exam_date": "2026-01-20", "duration_months": 12, "valid_until": "2027-01-20", "conditional": False, "scheduled_date": ""},
+                    "fire_safety": {"exam_date": "2025-11-10", "duration_months": 6, "valid_until": past_due, "conditional": True, "scheduled_date": ""},
+                },
+            }
+        ]
+        xlsx_bytes = export_master_xlsx(tracks, emps, lang="ro")
+        wb = openpyxl.load_workbook(io.BytesIO(xlsx_bytes))
+        ws = wb.active
+        headers = [ws.cell(row=1, column=c).value for c in range(1, ws.max_column + 1)]
+        self.assertEqual(headers[17:], ["Instructaj PSI", "Instructaj PSI Durata", "Instructaj PSI Valid", "Instructaj PSI Cond."])
+        self.assertIsInstance(ws.cell(row=2, column=20).value, (datetime.datetime, datetime.date))
+        self.assertEqual(ws.cell(row=2, column=20).number_format, "dd.mm.yyyy")
+        self.assertEqual(ws.cell(row=2, column=20).fill.start_color.rgb, "00FEE2E2")
+        self.assertEqual(ws.cell(row=2, column=21).value, "Da")
+        wb.close()
+
+        csv_txt = export_employees_csv(tracks, emps)
+        self.assertIn("fire_safety_exam_date", csv_txt)
+        self.assertIn("fire_safety_valid_until", csv_txt)
+        self.assertIn("fire_safety_conditional", csv_txt)
+        self.assertIn(past_due, csv_txt)
 
 
 if __name__ == "__main__":

@@ -18,6 +18,7 @@ from engine.dates_and_cnp import (
     parse_cnp,
     parse_contract_from_notes,
     parse_date,
+    strip_diacritics,
 )
 from engine.sample_data import DEFAULT_TRACKS, generate_synthetic_workspace
 
@@ -626,6 +627,7 @@ class ComplianceDatabase:
         now = time.time()
         inserted = 0
         updated = 0
+        skipped = 0
         with self._lock:
             snap = self._capture_snapshot()
             if mode == "replace":
@@ -638,39 +640,91 @@ class ComplianceDatabase:
 
             for idx, tr in enumerate(tracks):
                 slug = tr["slug"]
-                self._conn.execute(
-                    """
-                    INSERT INTO compliance_tracks (slug, label_en, label_ro, color, has_conditional, sort_order)
-                    VALUES (?, ?, ?, ?, ?, ?)
-                    ON CONFLICT(slug) DO UPDATE SET
-                        label_en = excluded.label_en,
-                        label_ro = excluded.label_ro,
-                        has_conditional = MAX(compliance_tracks.has_conditional, excluded.has_conditional)
-                    """,
-                    (slug, tr["label_en"], tr["label_ro"], tr.get("color", "#2563eb"), int(bool(tr.get("has_conditional", False))), idx + 1),
-                )
+                if mode == "merge":
+                    self._conn.execute(
+                        """
+                        INSERT INTO compliance_tracks (slug, label_en, label_ro, color, has_conditional, sort_order)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(slug) DO UPDATE SET
+                            has_conditional = MAX(compliance_tracks.has_conditional, excluded.has_conditional)
+                        """,
+                        (slug, tr["label_en"], tr["label_ro"], tr.get("color", "#2563eb"), int(bool(tr.get("has_conditional", False))), 20 + idx),
+                    )
+                else:
+                    self._conn.execute(
+                        """
+                        INSERT INTO compliance_tracks (slug, label_en, label_ro, color, has_conditional, sort_order)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        ON CONFLICT(slug) DO UPDATE SET
+                            label_en = excluded.label_en,
+                            label_ro = excluded.label_ro,
+                            has_conditional = MAX(compliance_tracks.has_conditional, excluded.has_conditional)
+                        """,
+                        (slug, tr["label_en"], tr["label_ro"], tr.get("color", "#2563eb"), int(bool(tr.get("has_conditional", False))), idx + 1),
+                    )
 
+            existing_by_id: Dict[int, Dict[str, Any]] = {}
             existing_by_cnp: Dict[str, int] = {}
             existing_by_name_unit: Dict[Tuple[str, str], int] = {}
+            name_hits: Dict[str, List[int]] = {}
             if mode == "merge":
-                for row in self._conn.execute("SELECT id, full_name, national_id, service_unit FROM employees").fetchall():
-                    if row["national_id"]:
-                        existing_by_cnp[row["national_id"]] = row["id"]
-                    existing_by_name_unit[(row["full_name"].lower(), row["service_unit"].lower())] = row["id"]
+                for row in self._conn.execute(
+                    """
+                    SELECT id, full_name, national_id, service_unit, department,
+                           job_title, email, phone, contract_status, suspension_info, notes
+                    FROM employees
+                    """
+                ).fetchall():
+                    rd = dict(row)
+                    existing_by_id[rd["id"]] = rd
+                    cnp_key = parse_cnp(rd.get("national_id"))["digits"] or clean_whitespace(rd.get("national_id"))
+                    if cnp_key:
+                        existing_by_cnp[cnp_key] = rd["id"]
+                    nm = strip_diacritics(rd.get("full_name") or "").lower()
+                    un = strip_diacritics(rd.get("service_unit") or "").lower()
+                    if nm and un:
+                        existing_by_name_unit[(nm, un)] = rd["id"]
+                    if nm:
+                        name_hits.setdefault(nm, []).append(rd["id"])
+            existing_by_unique_name: Dict[str, int] = {nm: ids[0] for nm, ids in name_hits.items() if len(ids) == 1}
 
             seen_units = set()
             for emp in employees:
-                unit = emp.get("service_unit", "")
+                unit = clean_whitespace(emp.get("service_unit"))
+                raw_name = clean_whitespace(emp.get("full_name"))
+                raw_cnp = parse_cnp(emp.get("national_id"))["digits"] or clean_whitespace(emp.get("national_id"))
                 if unit:
                     seen_units.add(unit)
                 match_id = None
                 if mode == "merge":
-                    if emp.get("national_id") and emp["national_id"] in existing_by_cnp:
-                        match_id = existing_by_cnp[emp["national_id"]]
-                    else:
-                        match_id = existing_by_name_unit.get((emp.get("full_name", "").lower(), unit.lower()))
+                    norm_name = strip_diacritics(raw_name).lower()
+                    norm_unit = strip_diacritics(unit).lower()
+                    if raw_cnp and raw_cnp in existing_by_cnp:
+                        match_id = existing_by_cnp[raw_cnp]
+                    elif norm_name and norm_unit and (norm_name, norm_unit) in existing_by_name_unit:
+                        match_id = existing_by_name_unit[(norm_name, norm_unit)]
+                    elif norm_name and not norm_unit and norm_name in existing_by_unique_name:
+                        match_id = existing_by_unique_name[norm_name]
 
                 if match_id:
+                    ex = existing_by_id[match_id]
+                    merged_name = raw_name or ex["full_name"]
+                    merged_cnp = raw_cnp or ex["national_id"]
+                    merged_unit = unit or ex["service_unit"]
+                    merged_dept = clean_whitespace(emp.get("department")) or ex["department"]
+                    merged_job = clean_whitespace(emp.get("job_title")) or ex["job_title"]
+                    merged_email = clean_whitespace(emp.get("email")) or ex["email"]
+                    merged_phone = clean_whitespace(emp.get("phone")) or ex["phone"]
+                    incoming_notes = clean_whitespace(emp.get("notes"))
+                    if incoming_notes:
+                        merged_notes = incoming_notes
+                        merged_status = emp.get("contract_status", ex["contract_status"] or "active")
+                        merged_susp = emp.get("suspension_info", "")
+                    else:
+                        merged_notes = ex["notes"]
+                        merged_status = ex["contract_status"] or "active"
+                        merged_susp = ex["suspension_info"]
+
                     self._conn.execute(
                         """
                         UPDATE employees SET
@@ -680,15 +734,17 @@ class ComplianceDatabase:
                         WHERE id = ?
                         """,
                         (
-                            emp["full_name"], emp.get("national_id", ""), unit, emp.get("department", ""),
-                            emp.get("job_title", ""), emp.get("email", ""), emp.get("phone", ""),
-                            emp.get("contract_status", "active"), emp.get("suspension_info", ""),
-                            emp.get("notes", ""), now, match_id,
+                            merged_name, merged_cnp, merged_unit, merged_dept,
+                            merged_job, merged_email, merged_phone, merged_status,
+                            merged_susp, merged_notes, now, match_id,
                         ),
                     )
                     self._upsert_employee_records(match_id, emp.get("records") or {})
                     updated += 1
                 else:
+                    if mode == "merge" and not raw_name:
+                        skipped += 1
+                        continue
                     cur = self._conn.execute(
                         """
                         INSERT INTO employees
@@ -696,10 +752,10 @@ class ComplianceDatabase:
                         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                         """,
                         (
-                            emp["full_name"], emp.get("national_id", ""), unit, emp.get("department", ""),
-                            emp.get("job_title", ""), emp.get("email", ""), emp.get("phone", ""),
-                            emp.get("contract_status", "active"), emp.get("suspension_info", ""),
-                            emp.get("notes", ""), now, now,
+                            raw_name, raw_cnp, unit, clean_whitespace(emp.get("department")),
+                            clean_whitespace(emp.get("job_title")), clean_whitespace(emp.get("email")),
+                            clean_whitespace(emp.get("phone")), emp.get("contract_status", "active"),
+                            clean_whitespace(emp.get("suspension_info")), clean_whitespace(emp.get("notes")), now, now,
                         ),
                     )
                     new_id = cur.lastrowid
@@ -714,12 +770,12 @@ class ComplianceDatabase:
 
             self._log_with_undo(
                 "IMPORT_COMMIT",
-                f"Imported {inserted + updated} employee(s) ({mode} mode; {len(tracks)} track(s)).",
+                f"Imported {inserted + updated} employee(s) ({mode} mode: {updated} updated, {inserted} inserted, {skipped} skipped; {len(tracks)} track(s)).",
                 snap,
                 hygiene or {},
             )
             self._conn.commit()
-        return {"inserted": inserted, "updated": updated, "tracks": len(tracks)}
+        return {"inserted": inserted, "updated": updated, "skipped": skipped, "tracks": len(tracks)}
 
     def list_presets(self) -> List[Dict[str, Any]]:
         with self._lock:

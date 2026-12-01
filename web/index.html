@@ -6,7 +6,10 @@
     <meta name="description" content="Multi-format HR &amp; occupational health compliance workbench with bi-monthly scheduling cycles, native Excel exports, and Outlook email drafts.">
     <meta name="color-scheme" content="light dark">
     <title>Workforce Compliance &amp; Scheduling Workbench</title>
-    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%232563eb'/%3E%3Cpath d='M16 5l9 4v6c0 5.5-3.6 10.2-9 11.6C10.6 25.2 7 20.5 7 15V9l9-4z' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath d='M12 16l2.8 2.8L20.5 13' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Inter:wght@400;500;600;700&display=optional" rel="stylesheet">
+    <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%23245ae5'/%3E%3Cpath d='M16 5l9 4v6c0 5.5-3.6 10.2-9 11.6C10.6 25.2 7 20.5 7 15V9l9-4z' fill='none' stroke='%23fff' stroke-width='2.2'/%3E%3Cpath d='M12 16l2.8 2.8L20.5 13' fill='none' stroke='%23fff' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -16,55 +19,76 @@
         <!-- Left Navigation Rail -->
         <aside class="left-rail" id="leftRail">
             <div class="brand">
-                <div class="brand-mark" aria-hidden="true">
-                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                        <path d="M9 12l2 2 4-4"/>
-                        <path d="M12 3l8 4v5c0 5.25-3.4 9.74-8 11-4.6-1.26-8-5.75-8-11V7l8-4z"/>
-                    </svg>
-                </div>
+                <div class="brand-monogram" aria-hidden="true">C</div>
                 <div class="brand-text">
-                    <strong data-i18n="brandTitle">Workforce Compliance</strong>
-                    <span data-i18n="brandSub">Multi-Track HR &amp; Scheduling</span>
+                    <strong data-i18n="brandTitle">Conformitate</strong>
+                    <span data-i18n="brandSub">PERSONAL / WORKBENCH</span>
                 </div>
             </div>
 
+            <button type="button" class="rail-collapse-btn" id="railCollapseBtn" aria-expanded="true">
+                <span class="collapse-label" data-i18n="btnCollapseRail">Collapse</span>
+                <span class="collapse-chevron" aria-hidden="true">‹</span>
+            </button>
+
+            <div class="rail-section-label" data-i18n="railWorkspace">WORKSPACE</div>
+
             <nav class="rail-nav" id="mainNav" aria-label="Primary">
-                <button type="button" class="nav-item active" data-tab="overview">
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="3" width="6" height="6" rx="1.5"/><rect x="11" y="3" width="6" height="6" rx="1.5"/><rect x="3" y="11" width="6" height="6" rx="1.5"/><rect x="11" y="11" width="6" height="6" rx="1.5"/></svg>
-                    <span data-i18n="navOverview">Overview</span>
+                <button type="button" class="nav-item active" data-tab="overview" title="Overview">
+                    <span class="nav-index">01</span>
+                    <span class="nav-copy">
+                        <span class="nav-label" data-i18n="navOverview">Overview</span>
+                        <span class="nav-sub" data-i18n="navSubOverview">Sumar</span>
+                    </span>
                 </button>
-                <button type="button" class="nav-item" data-tab="employees">
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7.5" cy="6.5" r="3"/><path d="M2.5 16c0-2.5 2.2-4.2 5-4.2s5 1.7 5 4.2"/><circle cx="14" cy="7.5" r="2.2"/><path d="M13.5 12c2.2.2 4 1.6 4 3.8"/></svg>
-                    <span data-i18n="navEmployees">Employees</span>
+                <button type="button" class="nav-item" data-tab="employees" title="Employees">
+                    <span class="nav-index">02</span>
+                    <span class="nav-copy">
+                        <span class="nav-label" data-i18n="navEmployees">Employees</span>
+                        <span class="nav-sub" data-i18n="navSubEmployees">Salariați (Master)</span>
+                    </span>
                     <span class="nav-pill" id="navEmpCount">0</span>
                 </button>
-                <button type="button" class="nav-item" data-tab="campaigns">
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="3" y="4" width="14" height="13" rx="2"/><path d="M3 8h14M7 2.5v3M13 2.5v3"/></svg>
-                    <span data-i18n="navCampaigns">Scheduling Cycles</span>
+                <button type="button" class="nav-item" data-tab="campaigns" title="Scheduling Cycles">
+                    <span class="nav-index">03</span>
+                    <span class="nav-copy">
+                        <span class="nav-label" data-i18n="navCampaigns">Scheduling Cycles</span>
+                        <span class="nav-sub" data-i18n="navSubCampaigns">Cicluri Programare</span>
+                    </span>
                     <span class="nav-pill pill-warn hidden" id="navUrgentBadge">0</span>
                 </button>
-                <button type="button" class="nav-item" data-tab="import">
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M10 13V3m0 0l-3.5 3.5M10 3l3.5 3.5"/><path d="M3 13.5v2A1.5 1.5 0 004.5 17h11a1.5 1.5 0 001.5-1.5v-2"/></svg>
-                    <span data-i18n="navImport">Smart Import</span>
+                <button type="button" class="nav-item" data-tab="import" title="Smart Import">
+                    <span class="nav-index">04</span>
+                    <span class="nav-copy">
+                        <span class="nav-label" data-i18n="navImport">Smart Import</span>
+                        <span class="nav-sub" data-i18n="navSubImport">Import Inteligent</span>
+                    </span>
                 </button>
-                <button type="button" class="nav-item" data-tab="dispatch">
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><rect x="2.5" y="4.5" width="15" height="11" rx="2"/><path d="M3 5.5l7 5 7-5"/></svg>
-                    <span data-i18n="navDispatch">Service Dispatch</span>
+                <button type="button" class="nav-item" data-tab="dispatch" title="Service Dispatch">
+                    <span class="nav-index">05</span>
+                    <span class="nav-copy">
+                        <span class="nav-label" data-i18n="navDispatch">Service Dispatch</span>
+                        <span class="nav-sub" data-i18n="navSubDispatch">Trimitere Servicii</span>
+                    </span>
                 </button>
-                <button type="button" class="nav-item" data-tab="tracks">
-                    <svg aria-hidden="true" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 6h12M4 10h12M4 14h8"/><circle cx="15" cy="14" r="2"/></svg>
-                    <span data-i18n="navTracks">Tracks &amp; Audit</span>
+                <button type="button" class="nav-item" data-tab="tracks" title="Tracks &amp; Audit">
+                    <span class="nav-index">06</span>
+                    <span class="nav-copy">
+                        <span class="nav-label" data-i18n="navTracks">Tracks &amp; Audit</span>
+                        <span class="nav-sub" data-i18n="navSubTracks">Categorii &amp; Audit</span>
+                    </span>
                 </button>
             </nav>
 
             <div class="rail-footer">
-                <div class="rail-stats">
-                    <span class="muted" data-i18n="overdueLabel">Overdue / 30d</span>
-                    <strong id="railAlertText">0 / 0</strong>
-                </div>
                 <div class="runtime-badge" id="runtimeBadge">
                     <span class="status-dot dot-blue"></span>
-                    <span>CONNECTING</span>
+                    <span class="runtime-text">CONNECTING</span>
+                </div>
+                <div class="rail-stats">
+                    <span class="rail-stat-danger"><span data-i18n="colOverdue">Overdue</span> <strong id="railOverdueCount">0</strong></span>
+                    <span class="rail-stat-warn"><span>30d</span> <strong id="railDue30Count">0</strong></span>
+                    <span class="hidden" id="railAlertText">0 / 0</span>
                 </div>
             </div>
         </aside>
@@ -109,6 +133,14 @@
             <main class="content-scroll">
                 <!-- View 1: Overview -->
                 <section class="tab-panel active" id="tab-overview">
+                    <div class="section-intro">
+                        <div>
+                            <h2 class="section-heading" data-i18n="overviewHeading">Compliance at a glance</h2>
+                            <p class="section-meta" id="overviewDateMeta"></p>
+                        </div>
+                        <span class="meta-pill" id="overviewActivePill">0 active employees</span>
+                    </div>
+
                     <div class="kpi-grid">
                         <button type="button" class="kpi-card kpi-primary" data-kpi-filter="active">
                             <span class="kpi-label" data-i18n="kpiActiveStaff">ACTIVE WORKFORCE</span>
@@ -131,19 +163,28 @@
                             <span class="kpi-meta" id="kpiCampaignsMeta">0 active cycle(s)</span>
                         </button>
                     </div>
+                    <p class="kpi-footnote" data-i18n="kpiFootnote">Checkup metrics count track records, not unique employees. A person may appear in multiple tracks.</p>
 
                     <div class="two-col-grid">
-                        <div class="card">
+                        <div class="card card-flex-col">
                             <div class="card-head">
-                                <h2 data-i18n="trackHealthTitle">Compliance Track Health</h2>
-                                <button type="button" class="btn btn-ghost btn-xs" id="goTracksBtn" data-i18n="btnManageTracks">Manage Tracks →</button>
+                                <div>
+                                    <h2 data-i18n="trackHealthTitle">Compliance Track Health</h2>
+                                    <p class="muted small" data-i18n="trackHealthSub">Active enrolments · Valid → overdue</p>
+                                </div>
                             </div>
                             <div id="trackHealthList" class="track-health-list"></div>
+                            <div class="card-foot-action">
+                                <button type="button" class="btn btn-outline btn-sm btn-block" id="goTracksBtn" data-i18n="btnManageTracks">Manage Tracks →</button>
+                            </div>
                         </div>
 
                         <div class="card">
                             <div class="card-head">
-                                <h2 data-i18n="urgentTitle">Most Urgent Renewals</h2>
+                                <div>
+                                    <h2 data-i18n="urgentTitle">Most Urgent Renewals</h2>
+                                    <p class="muted small" data-i18n="urgentSub">Prioritized by earliest expiry · Open a row to edit or schedule</p>
+                                </div>
                                 <button type="button" class="btn btn-ghost btn-xs" id="goCampaignsBtn" data-i18n="btnOpenCycles">Scheduling Cycles →</button>
                             </div>
                             <div id="urgentPreviewList" class="urgent-list"></div>
@@ -179,27 +220,60 @@
 
                 <!-- View 2: Employees Master Directory -->
                 <section class="tab-panel" id="tab-employees">
+                    <div class="section-intro">
+                        <div>
+                            <h2 class="section-heading" data-i18n="employeesHeading">People &amp; compliance</h2>
+                            <p class="section-meta" id="empDirectorySummary"></p>
+                        </div>
+                    </div>
+
                     <div class="card filter-card">
-                        <search class="filter-bar">
-                            <input type="search" id="empSearchInput" name="emp_search" class="input search-input" aria-label="Search employees" data-i18n-placeholder="phSearchEmp" placeholder="Search name, unit, role, email, notes..." autocomplete="off">
-                            <select id="empDeptFilter" name="emp_dept" class="input" aria-label="Filter by division"></select>
-                            <select id="empUnitFilter" name="emp_unit" class="input" aria-label="Filter by service unit"></select>
-                            <select id="empTrackFilter" name="emp_track" class="input" aria-label="Filter by track"></select>
-                            <select id="empStateFilter" name="emp_state" class="input" aria-label="Filter by compliance state"></select>
-                            <select id="empDurationFilter" name="emp_duration" class="input" aria-label="Filter by duration"></select>
-                            <select id="empContractFilter" name="emp_contract" class="input" aria-label="Filter by contract status"></select>
+                        <div class="card-head-tight">
+                            <h3 class="card-title-sm" data-i18n="filterEmployeesTitle">Filter employees</h3>
+                        </div>
+                        <search class="filter-bar-stacked">
+                            <div class="field filter-search-field">
+                                <label for="empSearchInput" data-i18n="lblSearchEmployees">Search name, unit, role, email or notes</label>
+                                <input type="search" id="empSearchInput" name="emp_search" class="input search-input" aria-label="Search employees" data-i18n-placeholder="phSearchEmp" placeholder="Search all employee records..." autocomplete="off">
+                            </div>
+                            <div class="filter-select-grid">
+                                <div class="field">
+                                    <label for="empDeptFilter" data-i18n="colDivision">Division</label>
+                                    <select id="empDeptFilter" name="emp_dept" class="input" aria-label="Filter by division"></select>
+                                </div>
+                                <div class="field">
+                                    <label for="empUnitFilter" data-i18n="colServiceUnit">Service Unit</label>
+                                    <select id="empUnitFilter" name="emp_unit" class="input" aria-label="Filter by service unit"></select>
+                                </div>
+                                <div class="field">
+                                    <label for="empTrackFilter" data-i18n="lblCycleTrack">Compliance Track</label>
+                                    <select id="empTrackFilter" name="emp_track" class="input" aria-label="Filter by track"></select>
+                                </div>
+                                <div class="field">
+                                    <label for="empStateFilter" data-i18n="lblStatusFilter">Status</label>
+                                    <select id="empStateFilter" name="emp_state" class="input" aria-label="Filter by compliance state"></select>
+                                </div>
+                                <div class="field">
+                                    <label for="empDurationFilter" data-i18n="lblDurationFilter">Duration</label>
+                                    <select id="empDurationFilter" name="emp_duration" class="input" aria-label="Filter by duration"></select>
+                                </div>
+                                <div class="field">
+                                    <label for="empContractFilter" data-i18n="colContract">Contract Status</label>
+                                    <select id="empContractFilter" name="emp_contract" class="input" aria-label="Filter by contract status"></select>
+                                </div>
+                            </div>
                         </search>
                         <div class="toolbar-row">
-                            <div class="btn-group">
+                            <div class="btn-group wrap">
                                 <label class="checkbox-label">
                                     <input type="checkbox" id="toggleShowCnp" name="show_full_cnp">
                                     <span data-i18n="lblShowCnp">Reveal full CNP</span>
                                 </label>
                                 <span class="badge badge-due_60" id="empFilterCountBadge">0 / 0</span>
-                            </div>
-                            <div class="btn-group wrap">
                                 <button type="button" class="btn btn-outline btn-sm" id="clearEmpFiltersBtn" data-i18n="btnClearFilters">✕ Clear Filters</button>
                                 <button type="button" class="btn btn-primary btn-sm" id="exportFilteredXlsxBtn" data-i18n="btnExportFiltered">Export Filtered (.xlsx)</button>
+                            </div>
+                            <div class="btn-group wrap">
                                 <button type="button" class="btn btn-outline btn-sm" id="exportMasterXlsxBtn">Master .xlsx</button>
                                 <button type="button" class="btn btn-outline btn-sm" id="exportMasterCsvBtn">CSV</button>
                                 <button type="button" class="btn btn-outline btn-sm" id="exportMasterJsonBtn">JSON</button>
@@ -215,39 +289,61 @@
                             </table>
                         </div>
                     </div>
+
+                    <div class="info-callout" data-i18n="privacyFooterNote">Privacy by default: full CNPs stay masked until explicitly revealed. Exports respect the current filters.</div>
                 </section>
 
                 <!-- View 3: Scheduling Campaigns -->
                 <section class="tab-panel" id="tab-campaigns">
+                    <div class="section-intro">
+                        <div>
+                            <h2 class="section-heading" data-i18n="campaignsHeading">From due date to completed FA</h2>
+                        </div>
+                    </div>
+
                     <div class="card">
                         <div class="campaign-header">
                             <div class="campaign-select-group">
-                                <label class="small muted" for="campaignSelect" data-i18n="lblActiveCycle">Active Scheduling Cycle</label>
+                                <label class="field-label" for="campaignSelect" data-i18n="lblActiveCycle">Active Scheduling Cycle</label>
                                 <select id="campaignSelect" name="active_campaign" class="input"></select>
                             </div>
                             <div class="btn-group wrap">
-                                <button type="button" class="btn btn-primary btn-sm" id="campNewBtn" data-i18n="btnNewCampaign">+ New Cycle</button>
-                                <button type="button" class="btn btn-success btn-sm" id="campApplyFaBtn" data-i18n="btnApplyFa">Apply Completed FA to Master</button>
-                                <button type="button" class="btn btn-danger-outline btn-sm" id="campDeleteBtn" data-i18n="btnDelete">Delete</button>
+                                <button type="button" class="btn btn-outline btn-sm" id="campNewBtn" data-i18n="btnNewCampaign">+ New Cycle</button>
+                                <button type="button" class="btn btn-success-soft btn-sm" id="campApplyFaBtn" data-i18n="btnApplyFa">Apply Completed FA to Master</button>
+                                <button type="button" class="btn btn-danger-soft btn-sm" id="campDeleteBtn" data-i18n="btnDelete">Delete</button>
                             </div>
                         </div>
 
                         <div class="campaign-meta-strip" id="campaignMetaStrip"></div>
 
                         <div class="export-deck">
-                            <button type="button" class="btn btn-outline btn-sm" id="expTrackerBtn" data-i18n="btnExpTracker">1. Working Tracker (.xlsx)</button>
-                            <button type="button" class="btn btn-outline btn-sm" id="expSignoffMultiBtn" data-i18n="btnExpMulti">2. Sign-Off Multi-Sheet (.xlsx)</button>
-                            <button type="button" class="btn btn-primary btn-sm" id="expSplitZipBtn" data-i18n="btnExpSplitZip">3. Split by Service (.zip)</button>
-                            <button type="button" class="btn btn-outline btn-sm" id="expEmlZipBtn" data-i18n="btnExpEmlZip">4. Outlook Drafts (.eml .zip)</button>
+                            <button type="button" class="btn btn-outline btn-sm export-tile" id="expTrackerBtn" data-i18n="btnExpTracker">1. Working Tracker (.xlsx)</button>
+                            <button type="button" class="btn btn-outline btn-sm export-tile" id="expSignoffMultiBtn" data-i18n="btnExpMulti">2. Sign-Off Multi-Sheet (.xlsx)</button>
+                            <button type="button" class="btn btn-primary btn-sm export-tile" id="expSplitZipBtn" data-i18n="btnExpSplitZip">3. Split by Service (.zip)</button>
+                            <button type="button" class="btn btn-outline btn-sm export-tile" id="expEmlZipBtn" data-i18n="btnExpEmlZip">4. Outlook Drafts (.eml .zip)</button>
                         </div>
                     </div>
 
                     <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h3 data-i18n="campRosterTitle">Campaign roster</h3>
+                                <p class="muted small" data-i18n="campRosterSub">Scheduled dates and FA fields are editable in place.</p>
+                            </div>
+                        </div>
                         <div class="bulk-bar">
-                            <span class="small strong" data-i18n="lblBulkAction">Bulk Update Cycle:</span>
-                            <select id="campBulkUnit" name="camp_bulk_unit" class="input input-sm" aria-label="Bulk service unit filter"></select>
-                            <input type="date" id="campBulkDate" name="camp_bulk_date" class="input input-sm" aria-label="Bulk scheduled date">
-                            <select id="campBulkFa" name="camp_bulk_fa" class="input input-sm" aria-label="Bulk FA status"></select>
+                            <div class="field bulk-field">
+                                <label for="campBulkUnit" data-i18n="colServiceUnit">Service Unit</label>
+                                <select id="campBulkUnit" name="camp_bulk_unit" class="input input-sm" aria-label="Bulk service unit filter"></select>
+                            </div>
+                            <div class="field bulk-field">
+                                <label for="campBulkDate" data-i18n="colScheduled">Scheduled Date</label>
+                                <input type="date" id="campBulkDate" name="camp_bulk_date" class="input input-sm" aria-label="Bulk scheduled date">
+                            </div>
+                            <div class="field bulk-field">
+                                <label for="campBulkFa" data-i18n="colFaStatus">FA Status</label>
+                                <select id="campBulkFa" name="camp_bulk_fa" class="input input-sm" aria-label="Bulk FA status"></select>
+                            </div>
                             <button type="button" class="btn btn-outline btn-sm" id="campBulkApplyBtn" data-i18n="btnApplyBulk">Apply Bulk</button>
                         </div>
                         <div class="table-wrap">
@@ -273,10 +369,17 @@
 
                 <!-- View 4: Smart Multi-Format Importer -->
                 <section class="tab-panel" id="tab-import">
+                    <div class="section-intro">
+                        <div>
+                            <h2 class="section-heading" data-i18n="importHeading">A cleaner start for every record</h2>
+                            <p class="section-meta" data-i18n="importPipeline">Upload → map columns → review hygiene → import</p>
+                        </div>
+                    </div>
+
                     <div class="card">
                         <div class="card-head">
                             <div>
-                                <h2 data-i18n="importTitle">Universal Multi-Format Import &amp; Schema Auto-Mapper</h2>
+                                <h3 data-i18n="importTitle">Universal Multi-Format Import &amp; Schema Auto-Mapper</h3>
                                 <p class="muted small" data-i18n="importDesc">Drop .xlsx, .csv, .tsv, .json, or .sqlite files — disambiguates repeated headers (e.g. two Durata/Valid pairs) and cleans spacing duplicates automatically.</p>
                             </div>
                         </div>
@@ -340,10 +443,17 @@
 
                 <!-- View 5: Service Dispatch & Contacts -->
                 <section class="tab-panel" id="tab-dispatch">
+                    <div class="section-intro">
+                        <div>
+                            <h2 class="section-heading" data-i18n="dispatchHeading">Dispatch, with confidence</h2>
+                            <p class="section-meta" data-i18n="dispatchPipeline">Manager contacts → shared template → department drafts</p>
+                        </div>
+                    </div>
+
                     <div class="card">
                         <div class="card-head">
                             <div>
-                                <h2 data-i18n="dispatchTitle">Service Unit Manager Directory &amp; Email Dispatch</h2>
+                                <h3><span class="step-num">01</span><span data-i18n="dispatchTitle">Service Unit Manager Directory &amp; Email Dispatch</span></h3>
                                 <p class="muted small" data-i18n="dispatchDesc">Assign manager emails per Compartiment, preview localized dispatch emails, download .eml Outlook drafts with Excel sheets pre-attached, or send via .env SMTP.</p>
                             </div>
                             <div class="btn-group">
@@ -372,7 +482,7 @@
                     <div class="card">
                         <div class="card-head">
                             <div>
-                                <h3 data-i18n="globalEmailTplTitle">Global Email Template (All Service Units)</h3>
+                                <h3><span class="step-num">02</span><span data-i18n="globalEmailTplTitle">Global Email Template (All Service Units)</span></h3>
                                 <p class="muted small" data-i18n="globalEmailTplHint">Applies to all departments and downloaded .eml drafts unless customized below. Click any variable chip to insert it.</p>
                             </div>
                             <div class="btn-group wrap">
@@ -381,11 +491,11 @@
                             </div>
                         </div>
                         <div class="var-chips" id="emailVarChips"></div>
-                        <div class="field" style="margin-top:10px;">
+                        <div class="field" style="margin-top:12px;">
                             <label for="globalEmailSubject" data-i18n="lblEmailSubjectTpl">Email Subject</label>
                             <input type="text" id="globalEmailSubject" name="global_email_subject" class="input">
                         </div>
-                        <div class="field" style="margin-top:8px;">
+                        <div class="field" style="margin-top:10px;">
                             <label for="globalEmailBody" data-i18n="lblEmailBodyTpl">Email Body</label>
                             <textarea id="globalEmailBody" name="global_email_body" class="input template-textarea" rows="8"></textarea>
                         </div>
@@ -394,10 +504,10 @@
                     <div class="card">
                         <div class="card-head">
                             <div>
-                                <h3 data-i18n="previewDispatchTitle">Per-Service Dispatch Preview (Selected Scheduling Cycle)</h3>
+                                <h3><span class="step-num">03</span><span data-i18n="previewDispatchTitle">Per-Service Dispatch Preview (Selected Scheduling Cycle)</span></h3>
                                 <span class="small muted" id="dispatchCycleName">—</span>
                             </div>
-                            <div class="btn-group">
+                            <div class="btn-group wrap">
                                 <button type="button" class="btn btn-outline btn-sm" id="dispatchDlEmlBtn" data-i18n="btnExpEmlZip">Download Outlook Drafts (.eml .zip)</button>
                                 <button type="button" class="btn btn-primary btn-sm" id="dispatchSendSmtpBtn" data-i18n="btnSendSmtp">Send Emails via SMTP</button>
                             </div>
@@ -408,10 +518,16 @@
 
                 <!-- View 6: Compliance Tracks & Audit Log -->
                 <section class="tab-panel" id="tab-tracks">
+                    <div class="section-intro">
+                        <div>
+                            <h2 class="section-heading" data-i18n="tracksHeading">A clear record of every change</h2>
+                        </div>
+                    </div>
+
                     <div class="two-col-grid">
                         <div class="card">
                             <div class="card-head">
-                                <h2 data-i18n="tracksMgmtTitle">Active Compliance Tracks</h2>
+                                <h3 data-i18n="tracksMgmtTitle">Active Compliance Tracks</h3>
                             </div>
                             <div id="tracksManageList" class="tracks-manage-list"></div>
 
@@ -420,7 +536,7 @@
                                 <div class="form-row-3">
                                     <input type="text" id="newTrackEn" name="track_en" class="input input-sm" aria-label="English track name" required placeholder="English Name (e.g. Fire Safety)">
                                     <input type="text" id="newTrackRo" name="track_ro" class="input input-sm" aria-label="Romanian track name" required placeholder="Romanian Name (e.g. Instructaj PSI)">
-                                    <input type="color" id="newTrackColor" name="track_color" class="input input-color" aria-label="Track accent color" value="#059669" title="Track accent color">
+                                    <input type="color" id="newTrackColor" name="track_color" class="input input-color" aria-label="Track accent color" value="#076847" title="Track accent color">
                                 </div>
                                 <div class="toolbar-row">
                                     <label class="checkbox-label">
@@ -434,10 +550,10 @@
 
                         <div class="card">
                             <div class="card-head">
-                                <h2 data-i18n="auditTitle">Workspace Audit Trail</h2>
-                                <div class="btn-group">
+                                <h3 data-i18n="auditTitle">Workspace Audit Trail</h3>
+                                <div class="btn-group wrap">
                                     <button type="button" class="btn btn-outline btn-sm" id="undoLastBtn" data-i18n="btnUndoLast">↶ Undo Last</button>
-                                    <button type="button" class="btn btn-danger-outline btn-sm" id="resetDemoBtn" data-i18n="btnResetDemo">Reset Demo Data (64 Staff)</button>
+                                    <button type="button" class="btn btn-danger-soft btn-sm" id="resetDemoBtn" data-i18n="btnResetDemo">Reset Demo Data (64 Staff)</button>
                                 </div>
                             </div>
                             <div id="auditLogList" class="audit-list"></div>
@@ -452,7 +568,11 @@
     <div class="modal-backdrop hidden" id="campaignModal">
         <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalCampaignTitleHeading">
             <div class="modal-head">
-                <h2 id="modalCampaignTitleHeading" data-i18n="modalCampaignTitle">Create Scheduling Cycle</h2>
+                <div>
+                    <span class="modal-eyebrow" data-i18n="modalCycleEyebrow">NEW CYCLE / CICLU NOU</span>
+                    <h2 id="modalCampaignTitleHeading" data-i18n="modalCampaignTitle">Create Scheduling Cycle</h2>
+                    <p class="muted small" style="margin:4px 0 0;" data-i18n="modalCycleSub">Match active employees by expiry. No master records are changed until completed FA is applied.</p>
+                </div>
                 <button type="button" class="btn-icon" id="closeCampaignModalBtn" aria-label="Close">✕</button>
             </div>
             <form id="campaignForm" class="modal-body">
@@ -460,18 +580,16 @@
                     <label for="campNameInput" data-i18n="lblCycleName">Cycle Name</label>
                     <input type="text" id="campNameInput" name="campaign_name" class="input" required placeholder="e.g. Dec-Jan Occupational Health">
                 </div>
-                <div class="form-row-2">
-                    <div class="field">
-                        <label for="campTrackSelect" data-i18n="lblCycleTrack">Compliance Track</label>
-                        <select id="campTrackSelect" name="campaign_track" class="input"></select>
-                    </div>
-                    <div class="field">
-                        <span class="field-label" data-i18n="lblQuickWindow">Quick Expiry Window</span>
-                        <div class="btn-group">
-                            <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="30">≤ 30d</button>
-                            <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="62" data-i18n="btnBiMonthly">Bi-Monthly</button>
-                            <button type="button" class="btn btn-outline btn-xs quick-win-btn" data-days="90">≤ 90d</button>
-                        </div>
+                <div class="field">
+                    <label for="campTrackSelect" data-i18n="lblCycleTrack">Compliance Track</label>
+                    <select id="campTrackSelect" name="campaign_track" class="input"></select>
+                </div>
+                <div class="field">
+                    <span class="field-label" data-i18n="lblQuickWindow">Quick Expiry Window</span>
+                    <div class="quick-win-grid">
+                        <button type="button" class="btn btn-outline btn-sm quick-win-btn" data-days="30">≤ 30d</button>
+                        <button type="button" class="btn btn-outline btn-sm quick-win-btn active" data-days="62" data-i18n="btnBiMonthly">Bi-Monthly</button>
+                        <button type="button" class="btn btn-outline btn-sm quick-win-btn" data-days="90">≤ 90d</button>
                     </div>
                 </div>
                 <div class="form-row-2">
@@ -484,7 +602,7 @@
                         <input type="date" id="campToInput" name="campaign_to" class="input" required>
                     </div>
                 </div>
-                <div class="form-row-2">
+                <div class="modal-checks-stack">
                     <label class="checkbox-label">
                         <input type="checkbox" id="campIncludeOverdue" name="include_overdue">
                         <span data-i18n="lblIncOverdue">Include already overdue employees</span>
@@ -507,7 +625,10 @@
     <div class="drawer-backdrop hidden" id="empDrawerBackdrop"></div>
     <aside class="drawer hidden" id="empDrawer" role="dialog" aria-modal="true" aria-labelledby="empDrawerTitle">
         <div class="drawer-head">
-            <h2 id="empDrawerTitle" data-i18n="drawerAddEmp">Add Employee</h2>
+            <div>
+                <span class="modal-eyebrow" id="empDrawerEyebrow" data-i18n="drawerEyebrow">EMPLOYEE RECORD / CONTRACT CONTEXT</span>
+                <h2 id="empDrawerTitle" data-i18n="drawerAddEmp">Add Employee</h2>
+            </div>
             <button type="button" class="btn-icon" id="closeEmpDrawerBtn" aria-label="Close">✕</button>
         </div>
         <form id="empForm" class="drawer-body">
@@ -547,7 +668,8 @@
                     </select>
                 </div>
             </div>
-            <div id="empSuspensionPanel" class="suspension-panel hidden">
+            <div id="empSuspensionPanel" class="suspension-panel panel-suspended hidden">
+                <div class="panel-context-title" id="empSuspPanelTitle">Suspension details</div>
                 <div class="field">
                     <label for="empSuspReason" id="empSuspReasonLabel" data-i18n="lblSuspReason">Suspension / End Reason</label>
                     <input type="text" id="empSuspReason" name="suspension_reason" class="input input-sm" list="datalistSuspReasons" data-i18n-placeholder="phSuspReason" placeholder="e.g. CCC, CM, CFP, Temporarily Unfit..." autocomplete="off">
@@ -562,6 +684,7 @@
                         <input type="date" id="empSuspUntil" name="suspension_until" class="input input-sm">
                     </div>
                 </div>
+                <div class="panel-context-note" id="empSuspPanelNote"></div>
             </div>
             <div class="form-row-2">
                 <div class="field">
@@ -588,7 +711,7 @@
             <div id="empTrackFields" class="track-fields-stack"></div>
 
             <div class="drawer-foot">
-                <button type="button" class="btn btn-danger-outline btn-sm hidden" id="deleteEmpBtn" data-i18n="btnDelete">Delete</button>
+                <button type="button" class="btn btn-danger-soft btn-sm hidden" id="deleteEmpBtn" data-i18n="btnDelete">Delete</button>
                 <div class="btn-group">
                     <button type="button" class="btn btn-outline" id="cancelEmpDrawerBtn" data-i18n="btnCancel">Cancel</button>
                     <button type="submit" class="btn btn-primary" data-i18n="btnSave">Save Record</button>

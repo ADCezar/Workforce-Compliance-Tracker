@@ -907,24 +907,85 @@
         commitImport(rows, headers, mappingSpec, mode) {
             const st = loadState();
             const res = applyMappingClient(headers, rows, mappingSpec);
-            recordDemoUndo(st, 'IMPORT_COMMIT', `Imported ${res.employees.length} rows cleanly in Browser Demo.`);
-            if (mode === 'replace') {
+            let inserted = 0, updated = 0, skipped = 0;
+            recordDemoUndo(st, 'IMPORT_COMMIT', `Imported ${res.employees.length} rows (${mode || 'replace'} mode) in Browser Demo.`);
+            if (mode !== 'merge') {
                 st.tracks = res.tracks;
                 st.employees = [];
                 st.campaigns = [];
                 st.contacts = [];
                 st.nextEmpId = 1;
+                res.employees.forEach(e => {
+                    e.id = st.nextEmpId++;
+                    st.employees.push(e);
+                    inserted++;
+                });
+            } else {
+                res.tracks.forEach(tr => {
+                    const exTr = st.tracks.find(t => t.slug === tr.slug);
+                    if (exTr) {
+                        if (tr.has_conditional) exTr.has_conditional = true;
+                    } else {
+                        st.tracks.push({ ...tr });
+                    }
+                });
+                const byCnp = new Map();
+                const byNameUnit = new Map();
+                const nameHits = new Map();
+                st.employees.forEach(e => {
+                    const cKey = parseCnp(e.national_id).digits || cleanWs(e.national_id);
+                    if (cKey) byCnp.set(cKey, e);
+                    const nKey = stripDiacritics(e.full_name || '').toLowerCase();
+                    const uKey = stripDiacritics(e.service_unit || '').toLowerCase();
+                    if (nKey && uKey) byNameUnit.set(`${nKey}\0${uKey}`, e);
+                    if (nKey) (nameHits.get(nKey) || (nameHits.set(nKey, []), nameHits.get(nKey))).push(e);
+                });
+                const byUniqueName = new Map();
+                nameHits.forEach((arr, nKey) => { if (arr.length === 1) byUniqueName.set(nKey, arr[0]); });
+
+                res.employees.forEach(e => {
+                    const rawName = cleanWs(e.full_name);
+                    const rawUnit = cleanWs(e.service_unit);
+                    const rawCnp = parseCnp(e.national_id).digits || cleanWs(e.national_id);
+                    const nKey = stripDiacritics(rawName).toLowerCase();
+                    const uKey = stripDiacritics(rawUnit).toLowerCase();
+                    let target = null;
+                    if (rawCnp && byCnp.has(rawCnp)) target = byCnp.get(rawCnp);
+                    else if (nKey && uKey && byNameUnit.has(`${nKey}\0${uKey}`)) target = byNameUnit.get(`${nKey}\0${uKey}`);
+                    else if (nKey && !uKey && byUniqueName.has(nKey)) target = byUniqueName.get(nKey);
+
+                    if (target) {
+                        if (rawName) target.full_name = rawName;
+                        if (rawCnp) target.national_id = rawCnp;
+                        if (rawUnit) target.service_unit = rawUnit;
+                        if (cleanWs(e.department)) target.department = cleanWs(e.department);
+                        if (cleanWs(e.job_title)) target.job_title = cleanWs(e.job_title);
+                        if (cleanWs(e.email)) target.email = cleanWs(e.email);
+                        if (cleanWs(e.phone)) target.phone = cleanWs(e.phone);
+                        if (cleanWs(e.notes)) {
+                            target.notes = cleanWs(e.notes);
+                            target.contract_status = e.contract_status;
+                            target.suspension_info = e.suspension_info;
+                        }
+                        Object.entries(e.records || {}).forEach(([slug, rec]) => {
+                            target.records[slug] = { ...rec };
+                        });
+                        updated++;
+                    } else if (!rawName) {
+                        skipped++;
+                    } else {
+                        e.id = st.nextEmpId++;
+                        st.employees.push(e);
+                        inserted++;
+                    }
+                });
             }
-            res.employees.forEach(e => {
-                e.id = st.nextEmpId++;
-                st.employees.push(e);
-            });
             const units = [...new Set(st.employees.map(e => e.service_unit).filter(Boolean))];
             units.forEach(u => {
                 if (!st.contacts.some(c => c.service_unit === u)) st.contacts.push({ service_unit: u, manager_name: '', manager_email: '' });
             });
             saveState();
-            return { result: { inserted: res.employees.length, tracks: res.tracks.length }, hygiene: res.hygiene };
+            return { result: { inserted, updated, skipped, tracks: st.tracks.length }, hygiene: res.hygiene };
         },
         buildSampleMasterBytes() {
             const st = createSeedState();
@@ -984,13 +1045,91 @@
         },
         exportMasterBytes(lang, employeesOverride = null) {
             const st = loadState();
-            const hdr = lang === 'ro'
-                ? ['Nr crt', 'Nume', 'Compartiment', 'Aptitudine', 'Durata', 'Valid', 'Cond.', 'Programare', 'Cnp', 'Siguranta', 'Durata', 'Valid', 'Observatii', 'Functie', 'Departament', 'Mail', 'Tel.']
-                : ['No.', 'Employee Name', 'Service Unit', 'Occupational Health', 'Duration (mo)', 'Valid Until', 'Conditional', 'Scheduled Date', 'National ID', 'Traffic Safety', 'Duration (mo)', 'Valid Until', 'Notes', 'Job Title', 'Division', 'Email', 'Phone'];
+            const ro = lang === 'ro';
+            const tracks = st.tracks || [];
+            const slugs = tracks.map(t => t.slug);
+            const hasDefaultPair = slugs.includes('occupational_health') && slugs.includes('traffic_safety');
             const list = Array.isArray(employeesOverride) ? employeesOverride : st.employees;
-            const rows = [hdr];
-            list.forEach((e, idx) => rows.push(exportMasterRow(e, idx)));
-            return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows }]);
+
+            if (hasDefaultPair) {
+                const extraTracks = tracks.filter(t => t.slug !== 'occupational_health' && t.slug !== 'traffic_safety');
+                const hdr = ro
+                    ? ['Nr crt', 'Nume', 'Compartiment', 'Aptitudine', 'Durata', 'Valid', 'Cond.', 'Programare', 'Cnp', 'Siguranta', 'Durata', 'Valid', 'Observatii', 'Functie', 'Departament', 'Mail', 'Tel.']
+                    : ['No.', 'Employee Name', 'Service Unit', 'Occupational Health', 'Duration (mo)', 'Valid Until', 'Conditional', 'Scheduled Date', 'National ID', 'Traffic Safety', 'Duration (mo)', 'Valid Until', 'Notes', 'Job Title', 'Division', 'Email', 'Phone'];
+                const extraMeta = [];
+                extraTracks.forEach(et => {
+                    const lbl = ro ? (et.label_ro || et.label_en) : (et.label_en || et.slug);
+                    const validCol = hdr.length + 2;
+                    hdr.push(lbl, ro ? `${lbl} Durata` : `${lbl} Duration`, `${lbl} Valid`);
+                    if (et.has_conditional) hdr.push(`${lbl} Cond.`);
+                    extraMeta.push({ et, validCol });
+                });
+                const rows = [hdr], styles = [[]];
+                list.forEach((e, idx) => {
+                    const mm = (e.records || {}).occupational_health || {};
+                    const ts = (e.records || {}).traffic_safety || {};
+                    const condTxt = mm.exam_date || mm.valid_until ? (mm.conditional ? (ro ? 'Da' : 'Yes') : (ro ? 'Nu' : 'No')) : '';
+                    const row = [
+                        idx + 1, e.full_name, e.service_unit, mm.exam_date || '', mm.duration_months || '', mm.valid_until || '',
+                        condTxt, mm.scheduled_date || '', e.national_id || '', ts.exam_date || '', ts.duration_months || '',
+                        ts.valid_until || '', e.notes || '', e.job_title || '', e.department || '', e.email || '', e.phone || ''
+                    ];
+                    const rowStyle = {};
+                    if (mm.valid_until) {
+                        const s = complianceState(mm.valid_until);
+                        if (s === 'overdue') rowStyle[5] = 3;
+                        else if (s === 'due_30') rowStyle[5] = 4;
+                    }
+                    if (ts.valid_until) {
+                        const s = complianceState(ts.valid_until);
+                        if (s === 'overdue') rowStyle[11] = 3;
+                        else if (s === 'due_30') rowStyle[11] = 4;
+                    }
+                    extraMeta.forEach(({ et, validCol }) => {
+                        const er = (e.records || {})[et.slug] || {};
+                        row.push(er.exam_date || '', er.duration_months || '', er.valid_until || '');
+                        if (et.has_conditional) row.push(er.exam_date || er.valid_until ? (er.conditional ? (ro ? 'Da' : 'Yes') : (ro ? 'Nu' : 'No')) : '');
+                        if (er.valid_until) {
+                            const s = complianceState(er.valid_until);
+                            if (s === 'overdue') rowStyle[validCol] = 3;
+                            else if (s === 'due_30') rowStyle[validCol] = 4;
+                        }
+                    });
+                    rows.push(row);
+                    styles.push(rowStyle);
+                });
+                return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows, styles }]);
+            }
+
+            const hdr = ro
+                ? ['Nr crt', 'Nume', 'Compartiment', 'Departament', 'Functie', 'Cnp', 'Mail', 'Tel.', 'Observatii']
+                : ['No.', 'Employee Name', 'Service Unit', 'Division', 'Job Title', 'National ID', 'Email', 'Phone', 'Notes'];
+            const trMeta = [];
+            tracks.forEach(tr => {
+                const lbl = ro ? (tr.label_ro || tr.label_en) : (tr.label_en || tr.slug);
+                const validCol = hdr.length + 2;
+                hdr.push(lbl, ro ? 'Durata' : 'Duration (mo)', ro ? 'Valid' : 'Valid Until');
+                if (tr.has_conditional) hdr.push(`${lbl} Cond.`);
+                trMeta.push({ tr, validCol });
+            });
+            const rows = [hdr], styles = [[]];
+            list.forEach((e, idx) => {
+                const row = [idx + 1, e.full_name, e.service_unit, e.department || '', e.job_title || '', e.national_id || '', e.email || '', e.phone || '', e.notes || ''];
+                const rowStyle = {};
+                trMeta.forEach(({ tr, validCol }) => {
+                    const rec = (e.records || {})[tr.slug] || {};
+                    row.push(rec.exam_date || '', rec.duration_months || '', rec.valid_until || '');
+                    if (tr.has_conditional) row.push(rec.exam_date || rec.valid_until ? (rec.conditional ? (ro ? 'Da' : 'Yes') : (ro ? 'Nu' : 'No')) : '');
+                    if (rec.valid_until) {
+                        const s = complianceState(rec.valid_until);
+                        if (s === 'overdue') rowStyle[validCol] = 3;
+                        else if (s === 'due_30') rowStyle[validCol] = 4;
+                    }
+                });
+                rows.push(row);
+                styles.push(rowStyle);
+            });
+            return window.XlsxLite.writeXlsx([{ name: 'Master_Workforce', rows, styles }]);
         },
         getEmailTemplates(lang, cid = null) {
             const st = loadState();

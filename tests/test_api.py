@@ -403,6 +403,77 @@ class TestComplianceHttpApi(unittest.TestCase):
         finally:
             db_reopened.close()
 
+    def test_partial_cnp_merge_adds_custom_track_without_overwriting_profile(self) -> None:
+        # Add custom track
+        st, _, tr_raw = self._req(
+            "/api/tracks",
+            method="POST",
+            body={"slug": "fire_safety", "label_en": "Fire Safety", "label_ro": "Instructaj PSI", "color": "#076847", "has_conditional": True},
+        )
+        self.assertEqual(st, 201)
+        fire_track = json.loads(tr_raw)["track"]
+
+        # Pick one active and one suspended employee from seeded 64-staff dataset
+        _, _, all_raw = self._req("/api/employees")
+        emps = json.loads(all_raw)["employees"]
+        active_emp = next(e for e in emps if e["contract_status"] == "active" and e["national_id"])
+        susp_emp = next(e for e in emps if e["contract_status"] == "suspended" and e["national_id"])
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["CNP", "Instructaj PSI", "Durata", "Valid"])
+        ws.append([active_emp["national_id"], "2026-05-10", 6, "2026-11-10"])
+        ws.append([susp_emp["national_id"], "2026-06-01", 12, "2027-06-01"])
+        ws.append(["1990101123457", "2026-06-01", 12, "2027-06-01"])  # Unknown CNP without name -> skipped
+        buf = io.BytesIO()
+        wb.save(buf)
+        wb.close()
+        b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+        st, _, prev_raw = self._req("/api/import/preview", method="POST", body={"filename": "psi_partial.xlsx", "content_b64": b64})
+        self.assertEqual(st, 200)
+        prev = json.loads(prev_raw)
+        cols = prev["columns"]
+        cols[0]["target_field"] = "national_id"
+        cols[1]["target_field"] = "track.fire_safety.exam_date"
+        cols[2]["target_field"] = "track.fire_safety.duration_months"
+        cols[3]["target_field"] = "track.fire_safety.valid_until"
+
+        st, _, comm_raw = self._req(
+            "/api/import/commit",
+            method="POST",
+            body={
+                "filename": "psi_partial.xlsx",
+                "content_b64": b64,
+                "mapping": {"columns": cols, "tracks": [fire_track]},
+                "mode": "merge",
+            },
+        )
+        self.assertEqual(st, 200)
+        result = json.loads(comm_raw)["result"]
+        self.assertEqual(result["updated"], 2)
+        self.assertEqual(result["inserted"], 0)
+        self.assertEqual(result["skipped"], 1)
+
+        _, _, after_raw = self._req("/api/employees")
+        after_emps = json.loads(after_raw)["employees"]
+        self.assertEqual(len(after_emps), 64)
+        after_by_id = {e["id"]: e for e in after_emps}
+
+        act_after = after_by_id[active_emp["id"]]
+        self.assertEqual(act_after["full_name"], active_emp["full_name"])
+        self.assertEqual(act_after["service_unit"], active_emp["service_unit"])
+        self.assertEqual(act_after["department"], active_emp["department"])
+        self.assertEqual(act_after["email"], active_emp["email"])
+        self.assertEqual(act_after["records"]["occupational_health"]["valid_until"], active_emp["records"]["occupational_health"]["valid_until"])
+        self.assertEqual(act_after["records"]["fire_safety"]["valid_until"], "2026-11-10")
+
+        susp_after = after_by_id[susp_emp["id"]]
+        self.assertEqual(susp_after["contract_status"], "suspended")
+        self.assertEqual(susp_after["suspension_info"], susp_emp["suspension_info"])
+        self.assertEqual(susp_after["notes"], susp_emp["notes"])
+        self.assertEqual(susp_after["records"]["fire_safety"]["valid_until"], "2027-06-01")
+
 
 class TestStorageIsolationAndGitignore(unittest.TestCase):
     def test_default_db_path_is_outside_repository(self) -> None:
