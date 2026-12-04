@@ -23,6 +23,14 @@ from engine.dates_and_cnp import (
 )
 from engine.sample_data import DEFAULT_TRACKS, generate_synthetic_workspace
 
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
+
+
+def _sanitize_hex_color(raw: Any, default: str = "#2563eb") -> str:
+    """Validate CSS hex color as #RRGGBB to prevent style attribute injection."""
+    val = clean_whitespace(raw)
+    return val if _HEX_COLOR_RE.fullmatch(val) else default
+
 
 class ComplianceDatabase:
     """Thread-safe SQLite WAL store for multi-track workforce compliance."""
@@ -330,7 +338,7 @@ class ComplianceDatabase:
             raise ValueError("Track slug is required.")
         label_en = clean_whitespace(track.get("label_en")) or slug.title()
         label_ro = clean_whitespace(track.get("label_ro")) or label_en
-        color = clean_whitespace(track.get("color")) or "#2563eb"
+        color = _sanitize_hex_color(track.get("color"))
         has_cond = int(bool(track.get("has_conditional", False)))
         sort_order = int(track.get("sort_order", 20))
         with self._lock:
@@ -645,6 +653,7 @@ class ComplianceDatabase:
 
             for idx, tr in enumerate(tracks):
                 slug = tr["slug"]
+                tr_color = _sanitize_hex_color(tr.get("color"))
                 if mode == "merge":
                     self._conn.execute(
                         """
@@ -653,7 +662,7 @@ class ComplianceDatabase:
                         ON CONFLICT(slug) DO UPDATE SET
                             has_conditional = MAX(compliance_tracks.has_conditional, excluded.has_conditional)
                         """,
-                        (slug, tr["label_en"], tr["label_ro"], tr.get("color", "#2563eb"), int(bool(tr.get("has_conditional", False))), 20 + idx),
+                        (slug, tr["label_en"], tr["label_ro"], tr_color, int(bool(tr.get("has_conditional", False))), 20 + idx),
                     )
                 else:
                     self._conn.execute(
@@ -665,7 +674,7 @@ class ComplianceDatabase:
                             label_ro = excluded.label_ro,
                             has_conditional = MAX(compliance_tracks.has_conditional, excluded.has_conditional)
                         """,
-                        (slug, tr["label_en"], tr["label_ro"], tr.get("color", "#2563eb"), int(bool(tr.get("has_conditional", False))), idx + 1),
+                        (slug, tr["label_en"], tr["label_ro"], tr_color, int(bool(tr.get("has_conditional", False))), idx + 1),
                     )
 
             existing_by_id: Dict[int, Dict[str, Any]] = {}

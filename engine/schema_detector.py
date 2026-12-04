@@ -9,10 +9,13 @@ import os
 import re
 import sqlite3
 import tempfile
+import zipfile
 from datetime import date, datetime, time as dt_time
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 import openpyxl
+from openpyxl.utils.exceptions import InvalidFileException
 
 from engine.dates_and_cnp import (
     add_months,
@@ -171,23 +174,26 @@ def load_tabular_file(
     ext = os.path.splitext(filename.lower())[1]
 
     if ext in {".xlsx", ".xlsm"}:
-        wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
         try:
-            sheets = list(wb.sheetnames)
-            chosen = sheet_name if sheet_name in sheets else None
-            if not chosen:
-                for s in sheets:
-                    ws = wb[s]
-                    if any(any(v is not None for v in row) for row in ws.iter_rows(max_row=5, values_only=True)):
-                        chosen = s
-                        break
-                chosen = chosen or (sheets[0] if sheets else None)
-            if not chosen:
-                return {"format": "xlsx", "sheets": [], "tables": [], "selected_source": "", "headers": [], "rows": []}
-            ws = wb[chosen]
-            matrix = [[_normalize_excel_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
-        finally:
-            wb.close()
+            wb = openpyxl.load_workbook(io.BytesIO(raw_bytes), data_only=True, read_only=True)
+            try:
+                sheets = list(wb.sheetnames)
+                chosen = sheet_name if sheet_name in sheets else None
+                if not chosen:
+                    for s in sheets:
+                        ws = wb[s]
+                        if any(any(v is not None for v in row) for row in ws.iter_rows(max_row=5, values_only=True)):
+                            chosen = s
+                            break
+                    chosen = chosen or (sheets[0] if sheets else None)
+                if not chosen:
+                    return {"format": "xlsx", "sheets": [], "tables": [], "selected_source": "", "headers": [], "rows": []}
+                ws = wb[chosen]
+                matrix = [[_normalize_excel_cell(c) for c in row] for row in ws.iter_rows(values_only=True)]
+            finally:
+                wb.close()
+        except (zipfile.BadZipFile, InvalidFileException, OSError, KeyError, ValueError) as exc:
+            raise ValueError("Invalid or corrupted Excel workbook.") from exc
         headers, rows = _extract_headers_and_rows(matrix)
         return {
             "format": "xlsx",
@@ -225,7 +231,10 @@ def load_tabular_file(
 
     if ext == ".json":
         text = _decode_text_bytes(raw_bytes)
-        payload = json.loads(text)
+        try:
+            payload = json.loads(text)
+        except json.JSONDecodeError as exc:
+            raise ValueError("Invalid JSON file.") from exc
         if isinstance(payload, dict):
             for key in ("employees", "rows", "records", "data", "items"):
                 if isinstance(payload.get(key), list):
@@ -256,7 +265,8 @@ def load_tabular_file(
         try:
             with open(tmp_path, "wb") as f:
                 f.write(raw_bytes)
-            conn = sqlite3.connect(tmp_path)
+            ro_uri = f"{Path(tmp_path).resolve().as_uri()}?mode=ro"
+            conn = sqlite3.connect(ro_uri, uri=True)
             try:
                 tables = [
                     r[0]
@@ -270,7 +280,8 @@ def load_tabular_file(
                     best_tbl = tables[0]
                     best_cnt = -1
                     for tbl in tables:
-                        cnt = conn.execute(f'SELECT COUNT(*) FROM "{tbl}"').fetchone()[0]
+                        safe_tbl = tbl.replace('"', '""')
+                        cnt = conn.execute(f'SELECT COUNT(*) FROM "{safe_tbl}"').fetchone()[0]
                         bonus = 1000 if any(k in tbl.lower() for k in ("emp", "angaj", "staff", "worker")) else 0
                         if cnt + bonus > best_cnt:
                             best_cnt = cnt + bonus
@@ -278,7 +289,8 @@ def load_tabular_file(
                     chosen = best_tbl
                 if not chosen:
                     return {"format": "sqlite", "sheets": [], "tables": [], "selected_source": "", "headers": [], "rows": []}
-                cur = conn.execute(f'SELECT * FROM "{chosen}"')
+                safe_chosen = chosen.replace('"', '""')
+                cur = conn.execute(f'SELECT * FROM "{safe_chosen}"')
                 headers = [d[0] for d in (cur.description or [])]
                 rows = [list(r) for r in cur.fetchall()]
                 return {
@@ -289,6 +301,8 @@ def load_tabular_file(
                     "headers": headers,
                     "rows": rows,
                 }
+            except sqlite3.DatabaseError as exc:
+                raise ValueError("Invalid or corrupted SQLite database file.") from exc
             finally:
                 conn.close()
         finally:

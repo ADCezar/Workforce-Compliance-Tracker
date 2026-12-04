@@ -534,6 +534,62 @@ class TestComplianceHttpApi(unittest.TestCase):
         self.assertEqual(fleet_undo["manager_name"], "Elena Lead")
         self.assertEqual([r["email"] for r in fleet_undo["extra_recipients"]], ["col.a@example.com", "col.b@example.com"])
 
+    def test_security_headers_color_sanitization_and_clean_400_errors(self) -> None:
+        # Security headers on static HTML and JSON API
+        st_html, hdrs_html, _ = self._req("/")
+        self.assertEqual(st_html, 200)
+        self.assertEqual(hdrs_html.get("X-Content-Type-Options"), "nosniff")
+        self.assertEqual(hdrs_html.get("X-Frame-Options"), "DENY")
+        self.assertIn("frame-ancestors 'none'", hdrs_html.get("Content-Security-Policy", ""))
+
+        st_api, hdrs_api, _ = self._req("/api/health")
+        self.assertEqual(st_api, 200)
+        self.assertEqual(hdrs_api.get("X-Content-Type-Options"), "nosniff")
+
+        # Unsafe CSS color value falls back to default hex
+        st_trk, _, trk_raw = self._req(
+            "/api/tracks",
+            method="POST",
+            body={"slug": "css_test", "label_en": "CSS Test", "color": "red; background:url(x)"},
+        )
+        self.assertEqual(st_trk, 201)
+        self.assertEqual(json.loads(trk_raw)["track"]["color"], "#2563eb")
+
+        # Unconfigured SMTP returns HTTP 400 instead of 500
+        _, _, camps_raw = self._req("/api/campaigns")
+        camp_id = json.loads(camps_raw)["campaigns"][0]["id"]
+        with self.assertRaises(HTTPError) as err_smtp:
+            self._req(f"/api/campaigns/{camp_id}/send-smtp", method="POST", body={"lang": "en"})
+        try:
+            self.assertEqual(err_smtp.exception.code, 400)
+            self.assertIn("SMTP", json.loads(err_smtp.exception.read().decode("utf-8"))["error"])
+        finally:
+            err_smtp.exception.close()
+
+        # Corrupted xlsx and invalid base64 return HTTP 400
+        with self.assertRaises(HTTPError) as err_b64:
+            self._req(
+                "/api/import/preview",
+                method="POST",
+                body={"filename": "bad.xlsx", "content_b64": "!!!not-base64!!!"},
+            )
+        try:
+            self.assertEqual(err_b64.exception.code, 400)
+        finally:
+            err_b64.exception.close()
+
+        with self.assertRaises(HTTPError) as err_xlsx:
+            self._req(
+                "/api/import/preview",
+                method="POST",
+                body={"filename": "bad.xlsx", "content_b64": base64.b64encode(b"not-a-zip").decode("ascii")},
+            )
+        try:
+            self.assertEqual(err_xlsx.exception.code, 400)
+            self.assertIn("Invalid", json.loads(err_xlsx.exception.read().decode("utf-8"))["error"])
+        finally:
+            err_xlsx.exception.close()
+
 
 class TestStorageIsolationAndGitignore(unittest.TestCase):
     def test_default_db_path_is_outside_repository(self) -> None:

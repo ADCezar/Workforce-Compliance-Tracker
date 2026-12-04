@@ -351,6 +351,46 @@ class TestExporter(unittest.TestCase):
             "fleet.lead@example.com, ion.popescu@example.com, maria.stan@example.com",
         )
 
+    def test_eml_zip_sanitizes_header_newlines_and_deduplicates_filenames(self) -> None:
+        camp = {"name": "Safety\r\nCycle", "date_from": "2026-04-01", "date_to": "2026-05-31"}
+        track = {"slug": "occupational_health", "label_en": "Occupational Health", "label_ro": "Medicina Muncii"}
+        items = [
+            {
+                "full_name": "Ana Pop",
+                "service_unit": "Unit/A",
+                "snapshot_exam_date": "2025-04-10",
+                "snapshot_duration": 12,
+                "snapshot_valid_until": "2026-04-10",
+                "scheduled_date": "2026-04-05",
+            },
+            {
+                "full_name": "Dan Rusu",
+                "service_unit": "Unit:A",
+                "snapshot_exam_date": "2025-04-11",
+                "snapshot_duration": 12,
+                "snapshot_valid_until": "2026-04-11",
+                "scheduled_date": "2026-04-06",
+            },
+        ]
+        contacts = {
+            "Unit/A": {"manager_name": "Lead 1", "manager_email": "lead1@example.com\r\nBcc: evil@example.com"},
+            "Unit:A": {"manager_name": "Lead 2", "manager_email": "lead2@example.com"},
+        }
+        zbytes = export_service_eml_zip(
+            camp,
+            items,
+            track,
+            contacts,
+            lang="en",
+            global_template={"subject": "Alert\r\nX-Injected: bad {{service_unit}}", "body": "Body {{count}}"},
+        )
+        with zipfile.ZipFile(io.BytesIO(zbytes), "r") as zf:
+            names = sorted(zf.namelist())
+            self.assertEqual(names, ["UnitA.eml", "UnitA_1.eml"])
+            msg = BytesParser(policy=policy.default).parsebytes(zf.read("UnitA.eml"))
+            self.assertNotIn("\n", msg["Subject"])
+            self.assertNotIn("\r", msg["To"])
+
 
 if __name__ == "__main__":
     unittest.main()

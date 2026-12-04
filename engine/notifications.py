@@ -15,6 +15,7 @@ from engine.exporter import (
     build_service_email_content,
     clean_file_name,
     collect_contact_emails,
+    sanitize_email_header,
 )
 
 
@@ -64,7 +65,7 @@ def send_service_emails(
     """Dispatch one email + .xlsx attachment per service unit using configured .env SMTP."""
     cfg = smtp_status()
     if not cfg["configured"]:
-        raise RuntimeError(
+        raise ValueError(
             "SMTP credentials are not configured in environment/.env. Use Download Outlook Drafts (.eml .zip) instead."
         )
 
@@ -104,9 +105,9 @@ def send_service_emails(
             xlsx_bytes = _single_service_xlsx_bytes(service_name, grp, track_meta, lang=lang)
 
             msg = EmailMessage()
-            msg["Subject"] = subject
-            msg["From"] = cfg["from_email"]
-            msg["To"] = recipient_header
+            msg["Subject"] = sanitize_email_header(subject)
+            msg["From"] = sanitize_email_header(cfg["from_email"])
+            msg["To"] = sanitize_email_header(recipient_header)
             msg.set_content(body)
             msg.add_attachment(
                 xlsx_bytes,

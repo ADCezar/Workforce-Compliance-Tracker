@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import json
 import mimetypes
 import os
@@ -69,12 +70,25 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
     def ctx(self) -> AppContext:
         return self.server.app_context  # type: ignore[attr-defined]
 
+    def _send_security_headers(self) -> None:
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "strict-origin-when-cross-origin")
+        self.send_header("Permissions-Policy", "camera=(), geolocation=(), microphone=()")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
+            "font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data:; connect-src 'self'; "
+            "object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'",
+        )
+
     def _send_json(self, status: int, payload: Any) -> None:
         raw = json.dumps(payload, ensure_ascii=False, default=_json_default).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(raw)))
         self.send_header("Cache-Control", "no-store")
+        self._send_security_headers()
         self.end_headers()
         self.wfile.write(raw)
 
@@ -83,19 +97,27 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
         self.send_header("Cache-Control", "no-store")
+        self._send_security_headers()
         if filename:
             self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
         self.end_headers()
         self.wfile.write(data)
 
     def _read_json_body(self) -> Dict[str, Any]:
-        length = int(self.headers.get("Content-Length", "0") or 0)
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw_len)
+        except ValueError as exc:
+            raise ValueError("Invalid Content-Length header.") from exc
         if length <= 0:
             return {}
         if length > 25 * 1024 * 1024:
             raise ValueError("Payload exceeds 25 MB limit.")
         raw = self.rfile.read(length)
-        data = json.loads(raw.decode("utf-8"))
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise ValueError("Invalid JSON request body.") from exc
         return data if isinstance(data, dict) else {}
 
     def do_GET(self) -> None:
@@ -109,9 +131,9 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
             self._serve_static(path)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-        except Exception as exc:
+        except Exception:
             traceback.print_exc()
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error."})
 
     def do_POST(self) -> None:
         parsed = urlparse(self.path)
@@ -121,9 +143,9 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
             self._route_post(path, body)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-        except Exception as exc:
+        except Exception:
             traceback.print_exc()
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error."})
 
     def do_PUT(self) -> None:
         parsed = urlparse(self.path)
@@ -133,9 +155,9 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
             self._route_put(path, body)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-        except Exception as exc:
+        except Exception:
             traceback.print_exc()
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error."})
 
     def do_DELETE(self) -> None:
         parsed = urlparse(self.path)
@@ -144,9 +166,9 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
             self._route_delete(path)
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
-        except Exception as exc:
+        except Exception:
             traceback.print_exc()
-            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": "Internal server error."})
 
     def _serve_static(self, req_path: str) -> None:
         rel = "index.html" if req_path in ("/", "") else req_path.lstrip("/")
@@ -432,7 +454,10 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("Missing file content.")
                 if "," in b64 and b64.startswith("data:"):
                     b64 = b64.split(",", 1)[1]
-                raw = base64.b64decode(b64)
+                try:
+                    raw = base64.b64decode(b64, validate=True)
+                except (binascii.Error, ValueError) as exc:
+                    raise ValueError("Invalid base64 file content.") from exc
 
             loaded = load_tabular_file(
                 filename,
@@ -472,7 +497,10 @@ class ComplianceRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("Missing file content for commit.")
                 if "," in b64 and b64.startswith("data:"):
                     b64 = b64.split(",", 1)[1]
-                raw = base64.b64decode(b64)
+                try:
+                    raw = base64.b64decode(b64, validate=True)
+                except (binascii.Error, ValueError) as exc:
+                    raise ValueError("Invalid base64 file content.") from exc
 
             loaded = load_tabular_file(
                 filename,

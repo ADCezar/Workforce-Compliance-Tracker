@@ -100,6 +100,11 @@ def clean_file_name(raw_name: str) -> str:
     return cleaned or "Service_Unit"
 
 
+def sanitize_email_header(val: Any) -> str:
+    """Strip CR/LF characters so user-edited strings cannot trigger email header injection."""
+    return re.sub(r"[\r\n]+", " ", str(val or "")).strip()
+
+
 def format_fa_label(status: str, note: str = "", lang: str = "en") -> str:
     en_lbl, ro_lbl = _FA_LABELS.get(status, ("Pending", "De programat"))
     base = ro_lbl if lang == "ro" else en_lbl
@@ -613,9 +618,19 @@ def export_service_eml_zip(
 ) -> bytes:
     """Export one Outlook-ready .eml draft (with per-service .xlsx attached) per service unit."""
     zbuf = io.BytesIO()
+    seen_files: Set[str] = set()
     with zipfile.ZipFile(zbuf, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         for service_name, grp in _group_items_by_service(items, lang=lang).items():
             base = clean_file_name(service_name)
+            eml_name = f"{base}.eml"
+            attach_base = base
+            counter = 1
+            while eml_name.lower() in seen_files:
+                attach_base = f"{base}_{counter}"
+                eml_name = f"{attach_base}.eml"
+                counter += 1
+            seen_files.add(eml_name.lower())
+
             contact = contacts_map.get(service_name, {})
             recipients = collect_contact_emails(contact, fallback_service_name=service_name)
             recipient_header = ", ".join(recipients)
@@ -633,18 +648,18 @@ def export_service_eml_zip(
             xlsx_bytes = _single_service_xlsx_bytes(service_name, grp, track_meta, lang=lang)
 
             msg = EmailMessage()
-            msg["Subject"] = subject
-            msg["From"] = sender_email
-            msg["To"] = recipient_header
+            msg["Subject"] = sanitize_email_header(subject)
+            msg["From"] = sanitize_email_header(sender_email)
+            msg["To"] = sanitize_email_header(recipient_header)
             msg["X-Unsent"] = "1"
             msg.set_content(body)
             msg.add_attachment(
                 xlsx_bytes,
                 maintype="application",
                 subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                filename=f"{base}.xlsx",
+                filename=f"{attach_base}.xlsx",
             )
-            zf.writestr(f"{base}.eml", msg.as_bytes())
+            zf.writestr(eml_name, msg.as_bytes())
     return zbuf.getvalue()
 
 

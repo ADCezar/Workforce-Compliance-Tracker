@@ -13,6 +13,7 @@
     <link rel="stylesheet" href="styles.css">
 </head>
 <body>
+    <a href="#mainContent" class="skip-link visually-hidden">Skip to main content</a>
     <div class="app-shell">
         <div class="nav-backdrop hidden" id="navBackdrop"></div>
 
@@ -34,7 +35,7 @@
             <div class="rail-section-label" data-i18n="railWorkspace">WORKSPACE</div>
 
             <nav class="rail-nav" id="mainNav" aria-label="Primary">
-                <button type="button" class="nav-item active" data-tab="overview" title="Overview">
+                <button type="button" class="nav-item active" data-tab="overview" title="Overview" aria-current="page">
                     <span class="nav-index">01</span>
                     <span class="nav-copy">
                         <span class="nav-label" data-i18n="navOverview">Overview</span>
@@ -108,8 +109,8 @@
 
                 <div class="topbar-actions">
                     <div class="segmented" id="langSwitch" title="Interface &amp; Export Language">
-                        <button type="button" class="seg-btn active" data-lang="en">EN</button>
-                        <button type="button" class="seg-btn" data-lang="ro">RO</button>
+                        <button type="button" class="seg-btn active" data-lang="en" aria-pressed="true">EN</button>
+                        <button type="button" class="seg-btn" data-lang="ro" aria-pressed="false">RO</button>
                     </div>
                     <button type="button" class="btn btn-outline btn-sm" id="themeToggleBtn" title="Toggle Light / Dark theme">
                         <svg aria-hidden="true" id="themeIconMoon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M16.5 12.2A7 7 0 017.8 3.5a7 7 0 108.7 8.7z"/></svg>
@@ -130,7 +131,7 @@
                 <span data-i18n="demoNoticeBody">Uploaded spreadsheets (.xlsx / .csv / .json) are parsed and exported 100% locally in your browser (zero server upload). Changes persist in browser localStorage; clone &amp; run locally for SQLite, .sqlite import, and SMTP dispatch.</span>
             </div>
 
-            <main class="content-scroll">
+            <main class="content-scroll" id="mainContent" tabindex="-1">
                 <!-- View 1: Overview -->
                 <section class="tab-panel active" id="tab-overview">
                     <div class="section-intro">
@@ -384,7 +385,7 @@
                             </div>
                         </div>
 
-                        <div class="dropzone" id="importDropzone">
+                        <div class="dropzone" id="importDropzone" role="button" tabindex="0">
                             <input type="file" id="importFileInput" name="import_file" aria-label="Select spreadsheet or database file" accept=".xlsx,.xlsm,.csv,.tsv,.json,.db,.sqlite,.sqlite3" class="hidden">
                             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M12 16V4m0 0l-4 4m4-4l4 4"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
                             <strong data-i18n="dropTitle">Click to select file or drag &amp; drop here</strong>

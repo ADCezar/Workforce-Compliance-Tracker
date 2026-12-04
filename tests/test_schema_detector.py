@@ -109,6 +109,31 @@ class TestSchemaDetector(unittest.TestCase):
         self.assertEqual(len(cleaned["employees"]), 1)
         self.assertEqual(cleaned["employees"][0]["full_name"], "Radu Dinu")
 
+    def test_sqlite_escaped_table_name_and_corrupted_files_raise_value_error(self) -> None:
+        fd, tmp = tempfile.mkstemp(suffix=".sqlite")
+        os.close(fd)
+        try:
+            conn = sqlite3.connect(tmp)
+            conn.execute('CREATE TABLE "staff""2026" (name TEXT, email TEXT)')
+            conn.execute('INSERT INTO "staff""2026" VALUES (?, ?)', ("Ion Pop", "ion@example.com"))
+            conn.commit()
+            conn.close()
+            with open(tmp, "rb") as f:
+                raw_db = f.read()
+        finally:
+            os.remove(tmp)
+
+        loaded = load_tabular_file("quoted.sqlite", raw_db)
+        self.assertEqual(loaded["selected_source"], 'staff"2026')
+        self.assertEqual(loaded["rows"], [["Ion Pop", "ion@example.com"]])
+
+        with self.assertRaises(ValueError):
+            load_tabular_file("corrupt.sqlite", b"not a sqlite file")
+        with self.assertRaises(ValueError):
+            load_tabular_file("corrupt.xlsx", b"not an xlsx file")
+        with self.assertRaises(ValueError):
+            load_tabular_file("corrupt.json", b"{bad json")
+
 
 if __name__ == "__main__":
     unittest.main()

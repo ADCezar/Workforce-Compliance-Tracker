@@ -23,7 +23,8 @@
         empContractManual: false,
         emailTemplateFocusId: 'globalEmailBody',
         emailTemplatesMeta: null,
-        lastFocusedEl: null
+        lastFocusedEl: null,
+        empLoadSeq: 0
     };
 
     const SUB_MAP = {
@@ -81,6 +82,17 @@
         return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
     }
 
+    function safeHexColor(raw, fallback = '#2563eb') {
+        const s = String(raw ?? '').trim();
+        return /^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback;
+    }
+
+    function safeCsvCell(v) {
+        const s = String(v ?? '');
+        const neutralized = /^[=+\-@]/.test(s) ? `'${s}` : s;
+        return `"${neutralized.replace(/"/g, '""')}"`;
+    }
+
     let toastTimer = null;
     function showToast(msg, kind = 'ok') {
         const el = $('toastBanner');
@@ -88,6 +100,15 @@
         el.className = `toast ${kind}`;
         clearTimeout(toastTimer);
         toastTimer = setTimeout(() => el.classList.add('hidden'), 4200);
+    }
+
+    async function runSafe(fn) {
+        try {
+            return await fn();
+        } catch (err) {
+            showToast(err?.message || String(err), 'err');
+            return undefined;
+        }
     }
 
     async function apiJson(url, opts = {}) {
@@ -143,7 +164,11 @@
     function applyLanguage(lang) {
         app.lang = lang === 'ro' ? 'ro' : 'en';
         localStorage.setItem('wct_lang', app.lang);
-        $('langSwitch').querySelectorAll('.seg-btn').forEach(b => b.classList.toggle('active', b.dataset.lang === app.lang));
+        $('langSwitch').querySelectorAll('.seg-btn').forEach(b => {
+            const active = b.dataset.lang === app.lang;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
         I18N.applyDom(app.lang);
         $('viewTitle').textContent = t(TITLE_MAP[app.activeTab] || 'navOverview');
         $('viewSubtitle').textContent = t(SUB_MAP[app.activeTab] || 'subOverview');
@@ -154,14 +179,19 @@
 
     function switchTab(tabId) {
         app.activeTab = tabId;
-        document.querySelectorAll('#mainNav .nav-item').forEach(b => b.classList.toggle('active', b.dataset.tab === tabId));
+        document.querySelectorAll('#mainNav .nav-item').forEach(b => {
+            const active = b.dataset.tab === tabId;
+            b.classList.toggle('active', active);
+            if (active) b.setAttribute('aria-current', 'page');
+            else b.removeAttribute('aria-current');
+        });
         document.querySelectorAll('.tab-panel').forEach(p => p.classList.toggle('active', p.id === `tab-${tabId}`));
         $('viewTitle').textContent = t(TITLE_MAP[tabId] || 'navOverview');
         $('viewSubtitle').textContent = t(SUB_MAP[tabId] || 'subOverview');
         $('leftRail').classList.remove('open');
         $('navBackdrop').classList.add('hidden');
-        if (tabId === 'employees') loadEmployees();
-        if (tabId === 'campaigns' || tabId === 'dispatch') loadCampaignDetails();
+        if (tabId === 'employees') runSafe(() => loadEmployees());
+        if (tabId === 'campaigns' || tabId === 'dispatch') runSafe(() => loadCampaignDetails());
     }
 
     async function refreshWorkspace() {
@@ -253,7 +283,7 @@
             card.className = 'track-bar-card';
             card.innerHTML = `
                 <div class="track-bar-top">
-                    <span><span class="status-dot" style="background:${esc(tr.color)};margin-right:7px;"></span>${esc(trackName(tr))}</span>
+                    <span><span class="status-dot" style="background:${safeHexColor(tr.color)};margin-right:7px;"></span>${esc(trackName(tr))}</span>
                 </div>
                 <div class="track-bar-sub">${esc(altLabel)}${altLabel ? ' · ' : ''}${c.enrolled || 0} ${ro ? 'înrolați' : 'enrolled'}${c.conditional ? ` · ${c.conditional} ${ro ? 'condiționat' : 'conditional'}` : ''}</div>
                 <div class="stacked-bar">
@@ -319,7 +349,7 @@
                     <div class="small muted">${esc(lbl)} · ${it.duration_months || 12}m · ${app.lang === 'ro' ? 'Valid' : 'Valid'}: ${esc(it.valid_until || '-')}${it.conditional ? ' · <strong>Cond.</strong>' : ''}</div>
                 </div>
                 <span class="badge badge-${esc(it.state)}">${esc(daysTxt)}</span>`;
-            const activate = () => openEmployeeById(it.employee_id, it.full_name);
+            const activate = () => runSafe(() => openEmployeeById(it.employee_id, it.full_name));
             row.addEventListener('click', activate);
             row.addEventListener('keydown', ev => {
                 if (ev.key === 'Enter' || ev.key === ' ') {
@@ -334,9 +364,12 @@
     function renderHeatmap(rows) {
         const tbody = $('heatmapTableBody');
         tbody.innerHTML = '';
+        const ro = app.lang === 'ro';
         (rows || []).forEach(r => {
             const tr = document.createElement('tr');
             tr.className = 'clickable-row';
+            tr.tabIndex = 0;
+            tr.setAttribute('aria-label', `${ro ? 'Filtrează salariații pentru' : 'Filter employees by'} ${r.service_unit}`);
             tr.innerHTML = `
                 <td class="strong">${esc(r.service_unit)}</td>
                 <td class="muted">${esc(r.department || '—')}</td>
@@ -346,10 +379,17 @@
                 <td><span class="badge ${r.due_60 ? 'badge-due_60' : 'badge-pending'}">${r.due_60}</span></td>
                 <td>${r.short_cycle}</td>
                 <td><span class="badge badge-valid">${r.valid}</span></td>`;
-            tr.addEventListener('click', () => {
+            const activate = () => {
                 app.empFilters.service_unit = r.service_unit;
                 $('empUnitFilter').value = r.service_unit;
                 switchTab('employees');
+            };
+            tr.addEventListener('click', activate);
+            tr.addEventListener('keydown', ev => {
+                if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault();
+                    activate();
+                }
             });
             tbody.appendChild(tr);
         });
@@ -421,15 +461,19 @@
     }
 
     async function loadEmployees() {
-        const f = app.empFilters;
+        const seq = ++app.empLoadSeq;
+        const f = { ...app.empFilters };
+        let nextEmps;
         if (app.backendOnline) {
             const p = new URLSearchParams();
             Object.entries(f).forEach(([k, v]) => { if (v) p.set(k, v); });
             const res = await apiJson(`/api/employees?${p.toString()}`);
-            app.employees = res.employees || [];
+            nextEmps = res.employees || [];
         } else {
-            app.employees = DEMO.listEmployees(f);
+            nextEmps = DEMO.listEmployees(f);
         }
+        if (seq !== app.empLoadSeq) return;
+        app.employees = nextEmps;
         renderEmployeesTable();
     }
 
@@ -752,7 +796,7 @@
                 </td>
                 <td><input type="text" name="camp_note_${it.id}" aria-label="FA note for ${esc(it.full_name)}" class="input input-sm item-note" value="${esc(it.fa_note || '')}" placeholder="..."></td>`;
 
-            const updateItem = async (patch) => {
+            const updateItem = (patch) => runSafe(async () => {
                 if (app.backendOnline) {
                     const res = await apiJson(`/api/campaigns/${camp.id}/items/${it.id}`, { method: 'PUT', body: JSON.stringify(patch) });
                     app.activeCampaign = res.campaign;
@@ -763,7 +807,7 @@
                     const s = tr.querySelector('.item-fa');
                     s.classList.toggle('fa-select-fa_ok', patch.fa_status === 'fa_ok');
                 }
-            };
+            });
             tr.querySelector('.item-sched').addEventListener('change', ev => updateItem({ scheduled_date: ev.target.value }));
             tr.querySelector('.item-fa').addEventListener('change', ev => updateItem({ fa_status: ev.target.value }));
             tr.querySelector('.item-note').addEventListener('change', ev => updateItem({ fa_note: ev.target.value }));
@@ -977,11 +1021,11 @@
                     chip.className = 'recip-chip';
                     const lbl = rec.name ? `${rec.name} <${rec.email}>` : rec.email;
                     chip.innerHTML = `<span class="recip-chip-txt" title="${esc(lbl)}">${esc(lbl)}</span><button type="button" class="recip-chip-del" aria-label="Remove ${esc(rec.email)}">×</button>`;
-                    chip.querySelector('.recip-chip-del').addEventListener('click', async () => {
+                    chip.querySelector('.recip-chip-del').addEventListener('click', () => runSafe(async () => {
                         tr._extraRecipients.splice(rIdx, 1);
                         renderRecipChips();
                         await persistContactsNow(ro ? `Destinatar eliminat din ${c.service_unit}.` : `Removed recipient from ${c.service_unit}.`);
-                    });
+                    }));
                     chipsEl.appendChild(chip);
                 });
             };
@@ -1001,7 +1045,7 @@
                 }
             });
 
-            const addRecipient = async () => {
+            const addRecipient = () => runSafe(async () => {
                 const emailVal = emailIn.value.trim();
                 const nameVal = nameIn.value.trim();
                 if (!emailVal || !emailVal.includes('@')) {
@@ -1020,7 +1064,7 @@
                 emailIn.value = '';
                 renderRecipChips();
                 await persistContactsNow(ro ? `Destinatar adăugat la ${c.service_unit}.` : `Added recipient to ${c.service_unit}.`);
-            };
+            });
             tr.querySelector('.recip-add-confirm').addEventListener('click', addRecipient);
             emailIn.addEventListener('keydown', ev => {
                 if (ev.key === 'Enter') {
@@ -1029,12 +1073,12 @@
                 }
             });
 
-            tr.querySelector('.del-ct-btn').addEventListener('click', async () => {
+            tr.querySelector('.del-ct-btn').addEventListener('click', () => runSafe(async () => {
                 if (app.backendOnline) await apiJson(`/api/contacts/${encodeURIComponent(c.service_unit)}`, { method: 'DELETE' });
                 else DEMO.deleteContact(c.service_unit);
                 showToast(ro ? `Serviciul "${c.service_unit}" a fost șters.` : `Removed "${c.service_unit}".`);
                 await refreshWorkspace();
-            });
+            }));
             tbody.appendChild(tr);
         });
     }
@@ -1165,7 +1209,7 @@
                 bodyIn.value = p.raw_body || p.body;
                 panel.classList.add('hidden');
             });
-            card.querySelector('.save-draft-btn').addEventListener('click', async () => {
+            card.querySelector('.save-draft-btn').addEventListener('click', () => runSafe(async () => {
                 const payload = { lang: app.lang, service_unit: p.service_unit, subject: subjIn.value, body: bodyIn.value, reset: false };
                 if (app.backendOnline) {
                     await apiJson(`/api/campaigns/${app.activeCampaignId}/email-draft`, { method: 'PUT', body: JSON.stringify(payload) });
@@ -1174,8 +1218,8 @@
                 }
                 showToast(ro ? `Draft salvat pentru ${p.service_unit}.` : `Saved custom draft for ${p.service_unit}.`);
                 await renderDispatchPreviews();
-            });
-            card.querySelector('.revert-draft-btn').addEventListener('click', async () => {
+            }));
+            card.querySelector('.revert-draft-btn').addEventListener('click', () => runSafe(async () => {
                 const payload = { lang: app.lang, service_unit: p.service_unit, subject: '', body: '', reset: true };
                 if (app.backendOnline) {
                     await apiJson(`/api/campaigns/${app.activeCampaignId}/email-draft`, { method: 'PUT', body: JSON.stringify(payload) });
@@ -1184,7 +1228,7 @@
                 }
                 showToast(ro ? `Draftul pentru ${p.service_unit} a revenit la șablonul global.` : `Reverted ${p.service_unit} draft to global template.`);
                 await renderDispatchPreviews();
-            });
+            }));
             grid.appendChild(card);
         });
     }
@@ -1201,18 +1245,20 @@
             row.innerHTML = `
                 <div class="toolbar-row">
                     <div>
-                        <div class="strong" style="color:${esc(tr.color)}">${esc(primary)}</div>
+                        <div class="strong"><span class="status-dot" style="background:${safeHexColor(tr.color)};margin-right:7px;"></span>${esc(primary)}</div>
                         ${secondary ? `<div class="small muted">${esc(secondary)}</div>` : ''}
                         <div class="small muted mono">${esc(tr.slug)}</div>
                     </div>
                     <span class="badge badge-due_60">${tr.has_conditional ? (ro ? 'Suportă Cond.' : 'Conditional supported') : (ro ? 'Valabilitate standard' : 'Standard validity')}</span>
                 </div>
                 <button type="button" class="btn btn-danger-soft btn-xs btn-block del-trk-btn">${t('btnDelete')}</button>`;
-            row.querySelector('.del-trk-btn').addEventListener('click', async () => {
+            row.querySelector('.del-trk-btn').addEventListener('click', () => runSafe(async () => {
+                const msg = ro ? `Ștergi categoria "${primary}" și înregistrările asociate?` : `Delete compliance track "${primary}" and its records?`;
+                if (!window.confirm(msg)) return;
                 if (app.backendOnline) await apiJson(`/api/tracks/${encodeURIComponent(tr.slug)}`, { method: 'DELETE' });
                 else DEMO.deleteTrack(tr.slug);
                 await refreshWorkspace();
-            });
+            }));
             host.appendChild(row);
         });
     }
@@ -1345,15 +1391,21 @@
         $('campNewBtn').addEventListener('click', () => openCampaignModal(62));
 
         // Employee filters
-        $('empSearchInput').addEventListener('input', ev => { app.empFilters.search = ev.target.value; loadEmployees(); });
+        let searchDebounce = null;
+        $('empSearchInput').addEventListener('input', ev => {
+            app.empFilters.search = ev.target.value;
+            clearTimeout(searchDebounce);
+            searchDebounce = setTimeout(() => runSafe(() => loadEmployees()), 180);
+        });
         [['empDeptFilter', 'department'], ['empUnitFilter', 'service_unit'], ['empTrackFilter', 'track'], ['empStateFilter', 'state'], ['empDurationFilter', 'duration'], ['empContractFilter', 'contract_status']].forEach(([id, key]) => {
-            $(id).addEventListener('change', ev => { app.empFilters[key] = ev.target.value; loadEmployees(); });
+            $(id).addEventListener('change', ev => { app.empFilters[key] = ev.target.value; runSafe(() => loadEmployees()); });
         });
         $('toggleShowCnp').addEventListener('change', ev => { app.showFullCnp = ev.target.checked; renderEmployeesTable(); });
         $('clearEmpFiltersBtn').addEventListener('click', () => {
+            clearTimeout(searchDebounce);
             app.empFilters = { search: '', department: '', service_unit: '', track: '', state: '', duration: '', contract_status: '' };
             ['empSearchInput', 'empDeptFilter', 'empUnitFilter', 'empTrackFilter', 'empStateFilter', 'empDurationFilter', 'empContractFilter'].forEach(id => { $(id).value = ''; });
-            loadEmployees();
+            runSafe(() => loadEmployees());
         });
 
         // Master & filtered exports
@@ -1381,31 +1433,31 @@
         $('exportMasterCsvBtn').addEventListener('click', () => {
             if (app.backendOnline) window.location.href = `/api/employees/export?format=csv&lang=${app.lang}`;
             else {
+                const allEmps = DEMO.listEmployees({});
                 const baseCols = ['id', 'full_name', 'service_unit', 'department', 'job_title', 'national_id', 'email', 'phone', 'contract_status', 'notes'];
                 const trks = app.dashboard?.tracks || [];
                 const trCols = [];
                 trks.forEach(t => trCols.push(`${t.slug}_exam_date`, `${t.slug}_duration_months`, `${t.slug}_valid_until`, `${t.slug}_conditional`));
                 const allHdr = [...baseCols, ...trCols];
-                const escCsv = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
                 const lines = [
                     allHdr.join(','),
-                    ...app.employees.map(e => {
-                        const base = baseCols.map(c => escCsv(e[c]));
+                    ...allEmps.map(e => {
+                        const base = baseCols.map(c => (c === 'id' ? safeCsvCell(e[c]) : safeCsvCell(e[c])));
                         const recs = e.records || {};
                         const extras = [];
                         trks.forEach(t => {
                             const r = recs[t.slug] || {};
-                            extras.push(escCsv(r.exam_date || ''), escCsv(r.duration_months || ''), escCsv(r.valid_until || ''), escCsv(r.conditional ? '1' : '0'));
+                            extras.push(safeCsvCell(r.exam_date || ''), safeCsvCell(r.duration_months || ''), safeCsvCell(r.valid_until || ''), safeCsvCell(r.conditional ? '1' : '0'));
                         });
                         return [...base, ...extras].join(',');
                     })
                 ];
-                downloadBlob(lines.join('\n'), 'workforce_master.csv', 'text/csv;charset=utf-8');
+                downloadBlob('\uFEFF' + lines.join('\n'), 'workforce_master.csv', 'text/csv;charset=utf-8');
             }
         });
         $('exportMasterJsonBtn').addEventListener('click', () => {
             if (app.backendOnline) window.location.href = `/api/employees/export?format=json&lang=${app.lang}`;
-            else downloadBlob(JSON.stringify({ tracks: app.dashboard.tracks, employees: app.employees }, null, 2), 'workforce_master.json', 'application/json');
+            else downloadBlob(JSON.stringify({ tracks: app.dashboard.tracks, employees: DEMO.listEmployees({}) }, null, 2), 'workforce_master.json', 'application/json');
         });
 
         // Employee drawer
@@ -1426,70 +1478,77 @@
         $('closeEmpDrawerBtn').addEventListener('click', closeEmpDrawer);
         $('cancelEmpDrawerBtn').addEventListener('click', closeEmpDrawer);
         $('empDrawerBackdrop').addEventListener('click', closeEmpDrawer);
-        $('empForm').addEventListener('submit', async (ev) => {
+        $('empForm').addEventListener('submit', (ev) => {
             ev.preventDefault();
-            const records = {};
-            document.querySelectorAll('#empTrackFields .track-edit-card').forEach(card => {
-                const slug = card.dataset.slug;
-                records[slug] = {
-                    exam_date: card.querySelector('.tf-exam')?.value || null,
-                    duration_months: card.querySelector('.tf-dur')?.value || null,
-                    valid_until: card.querySelector('.tf-valid')?.value || null,
-                    scheduled_date: card.querySelector('.tf-sched')?.value || null,
-                    conditional: Boolean(card.querySelector('.tf-cond')?.checked)
+            runSafe(async () => {
+                const records = {};
+                document.querySelectorAll('#empTrackFields .track-edit-card').forEach(card => {
+                    const slug = card.dataset.slug;
+                    records[slug] = {
+                        exam_date: card.querySelector('.tf-exam')?.value || null,
+                        duration_months: card.querySelector('.tf-dur')?.value || null,
+                        valid_until: card.querySelector('.tf-valid')?.value || null,
+                        scheduled_date: card.querySelector('.tf-sched')?.value || null,
+                        conditional: Boolean(card.querySelector('.tf-cond')?.checked)
+                    };
+                });
+                const contractSt = $('empContractSelect').value;
+                const payload = {
+                    full_name: $('empNameInput').value.trim(),
+                    national_id: $('empCnpInput').value.trim(),
+                    service_unit: $('empUnitInput').value.trim(),
+                    department: $('empDeptInput').value.trim(),
+                    job_title: $('empRoleInput').value.trim(),
+                    contract_status: contractSt,
+                    contract_status_manual: app.empContractManual,
+                    suspension_info: buildSuspensionInfo(
+                        contractSt,
+                        $('empSuspReason').value,
+                        $('empSuspFrom').value,
+                        $('empSuspUntil').value,
+                        app.lang
+                    ),
+                    email: $('empEmailInput').value.trim(),
+                    phone: $('empPhoneInput').value.trim(),
+                    notes: $('empNotesInput').value.trim(),
+                    records
                 };
+                const eid = $('empEditId').value;
+                if (app.backendOnline) {
+                    await apiJson(eid ? `/api/employees/${eid}` : '/api/employees', { method: eid ? 'PUT' : 'POST', body: JSON.stringify(payload) });
+                } else {
+                    DEMO.saveEmployee(eid || null, payload);
+                }
+                closeEmpDrawer();
+                showToast(app.lang === 'ro' ? 'Salariat salvat.' : 'Employee saved.');
+                await refreshWorkspace();
             });
-            const contractSt = $('empContractSelect').value;
-            const payload = {
-                full_name: $('empNameInput').value.trim(),
-                national_id: $('empCnpInput').value.trim(),
-                service_unit: $('empUnitInput').value.trim(),
-                department: $('empDeptInput').value.trim(),
-                job_title: $('empRoleInput').value.trim(),
-                contract_status: contractSt,
-                contract_status_manual: app.empContractManual,
-                suspension_info: buildSuspensionInfo(
-                    contractSt,
-                    $('empSuspReason').value,
-                    $('empSuspFrom').value,
-                    $('empSuspUntil').value,
-                    app.lang
-                ),
-                email: $('empEmailInput').value.trim(),
-                phone: $('empPhoneInput').value.trim(),
-                notes: $('empNotesInput').value.trim(),
-                records
-            };
-            const eid = $('empEditId').value;
-            if (app.backendOnline) {
-                await apiJson(eid ? `/api/employees/${eid}` : '/api/employees', { method: eid ? 'PUT' : 'POST', body: JSON.stringify(payload) });
-            } else {
-                DEMO.saveEmployee(eid || null, payload);
-            }
-            closeEmpDrawer();
-            showToast(app.lang === 'ro' ? 'Salariat salvat.' : 'Employee saved.');
-            await refreshWorkspace();
         });
-        $('deleteEmpBtn').addEventListener('click', async () => {
+        $('deleteEmpBtn').addEventListener('click', () => runSafe(async () => {
             const eid = $('empEditId').value;
             if (!eid) return;
+            const empName = $('empNameInput').value.trim() || `#${eid}`;
+            const msg = app.lang === 'ro' ? `Ștergi salariatul "${empName}"?` : `Delete employee "${empName}"?`;
+            if (!window.confirm(msg)) return;
             if (app.backendOnline) await apiJson(`/api/employees/${eid}`, { method: 'DELETE' });
             else DEMO.deleteEmployee(eid);
             closeEmpDrawer();
             showToast(app.lang === 'ro' ? 'Salariat șters.' : 'Employee deleted.');
             await refreshWorkspace();
-        });
+        }));
 
         // Campaigns
-        $('campaignSelect').addEventListener('change', ev => { app.activeCampaignId = Number(ev.target.value); loadCampaignDetails(); });
-        $('campDeleteBtn').addEventListener('click', async () => {
+        $('campaignSelect').addEventListener('change', ev => { app.activeCampaignId = Number(ev.target.value); runSafe(() => loadCampaignDetails()); });
+        $('campDeleteBtn').addEventListener('click', () => runSafe(async () => {
             if (!app.activeCampaignId) return;
+            const msg = app.lang === 'ro' ? 'Ștergi ciclul de programare selectat?' : 'Delete the selected scheduling cycle?';
+            if (!window.confirm(msg)) return;
             if (app.backendOnline) await apiJson(`/api/campaigns/${app.activeCampaignId}`, { method: 'DELETE' });
             else DEMO.deleteCampaign(app.activeCampaignId);
             app.activeCampaignId = null;
             await refreshWorkspace();
-        });
-        $('campBulkApplyBtn').addEventListener('click', async () => {
+        }));
+        $('campBulkApplyBtn').addEventListener('click', () => runSafe(async () => {
             if (!app.activeCampaignId) return;
             const patch = {
                 service_unit: $('campBulkUnit').value,
@@ -1500,8 +1559,8 @@
             else DEMO.bulkUpdateCampaign(app.activeCampaignId, patch);
             showToast(app.lang === 'ro' ? 'Actualizare în masă aplicată.' : 'Bulk update applied.');
             await loadCampaignDetails();
-        });
-        $('campApplyFaBtn').addEventListener('click', async () => {
+        }));
+        $('campApplyFaBtn').addEventListener('click', () => runSafe(async () => {
             if (!app.activeCampaignId) return;
             const res = app.backendOnline
                 ? await apiJson(`/api/campaigns/${app.activeCampaignId}/apply-fa`, { method: 'POST', body: '{}' })
@@ -1510,7 +1569,7 @@
                 ? `${res.applied_count} fișe FA aplicate în Master DB cu valabilitate recalculată!`
                 : `Applied ${res.applied_count} completed FA checkup(s) to Master DB!`);
             await refreshWorkspace();
-        });
+        }));
 
         const exportCamp = (kind) => {
             if (!app.activeCampaignId) return;
@@ -1530,10 +1589,18 @@
         // Campaign Modal
         $('closeCampaignModalBtn').addEventListener('click', closeCampaignModal);
         $('cancelCampaignModalBtn').addEventListener('click', closeCampaignModal);
+        $('campaignModal').addEventListener('click', ev => {
+            if (ev.target === $('campaignModal')) closeCampaignModal();
+        });
         document.addEventListener('keydown', ev => {
             if (ev.key !== 'Escape') return;
             if (!$('empDrawer').classList.contains('hidden')) closeEmpDrawer();
             else if (!$('campaignModal').classList.contains('hidden')) closeCampaignModal();
+            else if ($('leftRail').classList.contains('open')) {
+                $('leftRail').classList.remove('open');
+                $('navBackdrop').classList.add('hidden');
+                $('mobileNavBtn')?.focus();
+            }
         });
         $('campNameInput').addEventListener('input', () => { app.campNameManual = true; });
         document.querySelectorAll('.quick-win-btn').forEach(btn => btn.addEventListener('click', () => {
@@ -1549,29 +1616,45 @@
                 updateCampaignMatchPreview();
             });
         });
-        $('campaignForm').addEventListener('submit', async (ev) => {
+        $('campaignForm').addEventListener('submit', (ev) => {
             ev.preventDefault();
-            const payload = {
-                name: $('campNameInput').value.trim(),
-                track_slug: $('campTrackSelect').value,
-                date_from: $('campFromInput').value,
-                date_to: $('campToInput').value,
-                include_overdue: $('campIncludeOverdue').checked,
-                exclude_inactive: $('campExcludeInactive').checked
-            };
-            const res = app.backendOnline
-                ? await apiJson('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) })
-                : { campaign: DEMO.createCampaign(payload) };
-            closeCampaignModal();
-            app.activeCampaignId = res.campaign.id;
-            showToast(app.lang === 'ro' ? 'Ciclu creat.' : 'Scheduling cycle created.');
-            switchTab('campaigns');
-            await refreshWorkspace();
+            runSafe(async () => {
+                const payload = {
+                    name: $('campNameInput').value.trim(),
+                    track_slug: $('campTrackSelect').value,
+                    date_from: $('campFromInput').value,
+                    date_to: $('campToInput').value,
+                    include_overdue: $('campIncludeOverdue').checked,
+                    exclude_inactive: $('campExcludeInactive').checked
+                };
+                const res = app.backendOnline
+                    ? await apiJson('/api/campaigns', { method: 'POST', body: JSON.stringify(payload) })
+                    : { campaign: DEMO.createCampaign(payload) };
+                closeCampaignModal();
+                app.activeCampaignId = res.campaign.id;
+                showToast(app.lang === 'ro' ? 'Ciclu creat.' : 'Scheduling cycle created.');
+                switchTab('campaigns');
+                await refreshWorkspace();
+            });
         });
 
         // Smart Import
         const dz = $('importDropzone');
         dz.addEventListener('click', () => $('importFileInput').click());
+        dz.addEventListener('keydown', ev => {
+            if (ev.key === 'Enter') {
+                ev.preventDefault();
+                $('importFileInput').click();
+            } else if (ev.key === ' ') {
+                ev.preventDefault();
+            }
+        });
+        dz.addEventListener('keyup', ev => {
+            if (ev.key === ' ') {
+                ev.preventDefault();
+                $('importFileInput').click();
+            }
+        });
         dz.addEventListener('dragover', ev => { ev.preventDefault(); dz.classList.add('dragover'); });
         dz.addEventListener('dragleave', () => dz.classList.remove('dragover'));
         dz.addEventListener('drop', ev => {
@@ -1600,7 +1683,7 @@
             });
             renderImportPreview();
         });
-        $('commitImportBtn').addEventListener('click', async () => {
+        $('commitImportBtn').addEventListener('click', () => runSafe(async () => {
             if (!app.importPreview || !app.importPayload) return;
             const usedSlugs = new Set();
             app.importPreview.columns.forEach(c => {
@@ -1646,10 +1729,10 @@
             }
             await refreshWorkspace();
             switchTab('employees');
-        });
+        }));
 
         // Dispatch & Contacts
-        $('pruneContactsBtn').addEventListener('click', async () => {
+        $('pruneContactsBtn').addEventListener('click', () => runSafe(async () => {
             const res = app.backendOnline
                 ? await apiJson('/api/contacts/prune-unused', { method: 'POST', body: '{}' })
                 : { removed_count: DEMO.pruneUnusedContacts() };
@@ -1657,13 +1740,13 @@
                 ? `${res.removed_count} servicii fără angajați au fost eliminate.`
                 : `Removed ${res.removed_count} unused service contact(s).`);
             await refreshWorkspace();
-        });
-        $('saveContactsBtn').addEventListener('click', async () => {
+        }));
+        $('saveContactsBtn').addEventListener('click', () => runSafe(async () => {
             await persistContactsNow(app.lang === 'ro' ? 'Contacte salvate.' : 'Service directory saved.');
-        });
+        }));
         $('globalEmailSubject').addEventListener('focus', () => { app.emailTemplateFocusId = 'globalEmailSubject'; });
         $('globalEmailBody').addEventListener('focus', () => { app.emailTemplateFocusId = 'globalEmailBody'; });
-        $('saveGlobalEmailTplBtn').addEventListener('click', async () => {
+        $('saveGlobalEmailTplBtn').addEventListener('click', () => runSafe(async () => {
             const subject = $('globalEmailSubject').value;
             const body = $('globalEmailBody').value;
             if (app.backendOnline) {
@@ -1673,8 +1756,8 @@
             }
             showToast(app.lang === 'ro' ? 'Șablon email global salvat pentru toate compartimentele.' : 'Global email template saved for all service units.');
             await renderDispatchPreviews();
-        });
-        $('resetGlobalEmailTplBtn').addEventListener('click', async () => {
+        }));
+        $('resetGlobalEmailTplBtn').addEventListener('click', () => runSafe(async () => {
             if (app.backendOnline) {
                 await apiJson('/api/email-templates/global', { method: 'PUT', body: JSON.stringify({ lang: app.lang, subject: '', body: '', reset: true }) });
             } else {
@@ -1682,7 +1765,7 @@
             }
             showToast(app.lang === 'ro' ? 'Șablon global resetat la varianta implicită.' : 'Global email template reset to default.');
             await renderDispatchPreviews();
-        });
+        }));
         $('dispatchSendSmtpBtn').addEventListener('click', async () => {
             if (!app.activeCampaignId || !app.backendOnline) return;
             try {
@@ -1694,25 +1777,31 @@
         });
 
         // Tracks & Reset
-        $('addTrackForm').addEventListener('submit', async (ev) => {
+        $('addTrackForm').addEventListener('submit', (ev) => {
             ev.preventDefault();
-            const en = $('newTrackEn').value.trim();
-            const ro = $('newTrackRo').value.trim() || en;
-            const color = $('newTrackColor').value;
-            const has_conditional = $('newTrackCond').checked;
-            const slug = en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-            if (app.backendOnline) await apiJson('/api/tracks', { method: 'POST', body: JSON.stringify({ slug, label_en: en, label_ro: ro, color, has_conditional }) });
-            else DEMO.addTrack({ label_en: en, label_ro: ro, color, has_conditional });
-            $('addTrackForm').reset();
-            await refreshWorkspace();
+            runSafe(async () => {
+                const en = $('newTrackEn').value.trim();
+                const ro = $('newTrackRo').value.trim() || en;
+                const color = safeHexColor($('newTrackColor').value, '#059669');
+                const has_conditional = $('newTrackCond').checked;
+                const slug = en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+                if (app.backendOnline) await apiJson('/api/tracks', { method: 'POST', body: JSON.stringify({ slug, label_en: en, label_ro: ro, color, has_conditional }) });
+                else DEMO.addTrack({ label_en: en, label_ro: ro, color, has_conditional });
+                $('addTrackForm').reset();
+                await refreshWorkspace();
+            });
         });
         $('undoLastBtn').addEventListener('click', () => handleUndo(null));
-        $('resetDemoBtn').addEventListener('click', async () => {
+        $('resetDemoBtn').addEventListener('click', () => runSafe(async () => {
+            const msg = app.lang === 'ro'
+                ? 'Resetezi spațiul de lucru la setul demo de 64 de salariați?'
+                : 'Reset workspace to the clean 64-employee synthetic demo dataset?';
+            if (!window.confirm(msg)) return;
             if (app.backendOnline) await apiJson('/api/workspace/reset-demo', { method: 'POST', body: '{}' });
             else DEMO.resetDemo();
             showToast(app.lang === 'ro' ? 'Datele demo sintetice au fost resetate.' : 'Reset to clean 64-employee synthetic demo dataset.');
             await refreshWorkspace();
-        });
+        }));
     }
 
     async function init() {

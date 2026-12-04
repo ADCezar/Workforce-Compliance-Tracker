@@ -18,6 +18,11 @@
 
     function cleanWs(v) { return v == null ? '' : String(v).replace(/\s+/g, ' ').trim(); }
 
+    function sanitizeHexColor(raw, fallback = '#2563eb') {
+        const s = cleanWs(raw);
+        return /^#[0-9a-fA-F]{6}$/.test(s) ? s : fallback;
+    }
+
     function stripDiacritics(t) {
         return cleanWs(t)
             .replace(/[șş]/g, 's').replace(/[ȘŞ]/g, 'S')
@@ -52,10 +57,16 @@
             }
         }
         const head = s.split('T')[0].split(' ')[0];
+        const validIso = (y, mo, d) => {
+            if (y < 1900 || y > 2100 || mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+            const dt = new Date(Date.UTC(y, mo - 1, d));
+            if (dt.getUTCFullYear() !== y || dt.getUTCMonth() !== mo - 1 || dt.getUTCDate() !== d) return null;
+            return `${y}-${String(mo).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+        };
         let m = head.match(/^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})$/);
-        if (m) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+        if (m) return validIso(Number(m[1]), Number(m[2]), Number(m[3]));
         m = head.match(/^(\d{1,2})[./-](\d{1,2})[./-](\d{4})$/);
-        if (m) return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`;
+        if (m) return validIso(Number(m[3]), Number(m[2]), Number(m[1]));
         return null;
     }
 
@@ -866,7 +877,7 @@
                 if (f.department && e.department !== f.department) return false;
                 if (f.service_unit && e.service_unit !== f.service_unit) return false;
                 if (f.contract_status && e.contract_status !== f.contract_status) return false;
-                if (q && !`${e.full_name} ${e.service_unit} ${e.department} ${e.job_title} ${e.email} ${e.notes}`.toLowerCase().includes(q)) return false;
+                if (q && !`${e.full_name} ${e.service_unit} ${e.department} ${e.job_title} ${e.email} ${e.national_id || ''} ${e.notes}`.toLowerCase().includes(q)) return false;
                 if (f.track) {
                     const r = e.records[f.track];
                     if (!r) return f.state === 'missing';
@@ -989,23 +1000,34 @@
             const st = loadState();
             const c = st.campaigns.find(x => x.id === Number(cid));
             const byId = new Map(st.employees.map(e => [e.id, e]));
-            if (c) {
+            if (c && (p.scheduled_date || p.fa_status)) {
+                let updatedCnt = 0;
                 c.items.forEach(it => {
                     const emp = byId.get(it.employee_id);
                     if (p.service_unit && emp?.service_unit !== p.service_unit) return;
-                    if (p.scheduled_date) it.scheduled_date = p.scheduled_date;
-                    if (p.fa_status) it.fa_status = p.fa_status;
+                    updatedCnt += 1;
                 });
-                saveState();
+                if (updatedCnt > 0) {
+                    recordDemoUndo(st, 'CAMPAIGN_BULK', `Bulk updated ${updatedCnt} item(s) in cycle #${cid}.`);
+                    c.items.forEach(it => {
+                        const emp = byId.get(it.employee_id);
+                        if (p.service_unit && emp?.service_unit !== p.service_unit) return;
+                        if (p.scheduled_date) it.scheduled_date = p.scheduled_date;
+                        if (p.fa_status) it.fa_status = p.fa_status;
+                    });
+                    saveState();
+                }
             }
             return this.getCampaign(cid);
         },
         applyCampaignFa(cid) {
             const st = loadState();
             const c = st.campaigns.find(x => x.id === Number(cid));
+            const ready = (c?.items || []).filter(it => it.fa_status === 'fa_ok' && !it.applied_to_master && st.employees.some(e => e.id === it.employee_id));
             let applied = 0;
-            c?.items.forEach(it => {
-                if (it.fa_status === 'fa_ok' && !it.applied_to_master) {
+            if (ready.length > 0) {
+                recordDemoUndo(st, 'APPLY_FA_MASTER', `Applied ${ready.length} completed FA record(s) to Master DB.`);
+                ready.forEach(it => {
                     const emp = st.employees.find(e => e.id === it.employee_id);
                     if (emp) {
                         const r = emp.records[it.track_slug] || (emp.records[it.track_slug] = { track_slug: it.track_slug });
@@ -1017,10 +1039,7 @@
                         it.applied_to_master = true;
                         applied++;
                     }
-                }
-            });
-            if (applied) {
-                st.audit.unshift({ id: Date.now(), ts: Date.now() / 1000, action: 'APPLY_FA_MASTER', summary: `Applied ${applied} completed FA record(s) to Master DB.` });
+                });
                 saveState();
             }
             return { applied_count: applied, campaign: this.getCampaign(cid) };
@@ -1064,7 +1083,7 @@
             let inserted = 0, updated = 0, skipped = 0;
             recordDemoUndo(st, 'IMPORT_COMMIT', `Imported ${res.employees.length} rows (${mode || 'replace'} mode) in Browser Demo.`);
             if (mode !== 'merge') {
-                st.tracks = res.tracks;
+                st.tracks = res.tracks.map(tr => ({ ...tr, color: sanitizeHexColor(tr.color, '#059669') }));
                 st.employees = [];
                 st.campaigns = [];
                 st.contacts = [];
@@ -1080,7 +1099,7 @@
                     if (exTr) {
                         if (tr.has_conditional) exTr.has_conditional = true;
                     } else {
-                        st.tracks.push({ ...tr });
+                        st.tracks.push({ ...tr, color: sanitizeHexColor(tr.color, '#059669') });
                     }
                 });
                 const byCnp = new Map();
@@ -1483,10 +1502,22 @@
         },
         addTrack(t) {
             const st = loadState();
-            recordDemoUndo(st, 'TRACK_UPSERT', `Added track '${t.label_en}'.`);
-            const slug = t.label_en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
-            const tr = { slug, label_en: t.label_en, label_ro: t.label_ro || t.label_en, color: t.color || '#059669', has_conditional: !!t.has_conditional };
-            st.tracks.push(tr); saveState(); return tr;
+            const slug = t.label_en.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '') || 'compliance';
+            const color = sanitizeHexColor(t.color, '#059669');
+            recordDemoUndo(st, 'TRACK_UPSERT', `Saved track '${t.label_en}'.`);
+            const existing = st.tracks.find(x => x.slug === slug);
+            if (existing) {
+                existing.label_en = t.label_en;
+                existing.label_ro = t.label_ro || t.label_en;
+                existing.color = color;
+                existing.has_conditional = !!t.has_conditional;
+                saveState();
+                return existing;
+            }
+            const tr = { slug, label_en: t.label_en, label_ro: t.label_ro || t.label_en, color, has_conditional: !!t.has_conditional };
+            st.tracks.push(tr);
+            saveState();
+            return tr;
         },
         deleteTrack(slug) {
             const st = loadState();

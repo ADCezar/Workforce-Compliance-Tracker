@@ -93,6 +93,31 @@ html, body {
 }
 
 .hidden { display: none !important; }
+.visually-hidden:where(:not(:focus-within, :active)) {
+    position: absolute !important;
+    clip-path: inset(50%) !important;
+    overflow: hidden !important;
+    width: 1px !important;
+    height: 1px !important;
+    margin: -1px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    white-space: nowrap !important;
+}
+.skip-link:focus-visible {
+    position: fixed;
+    top: 10px;
+    left: 10px;
+    z-index: 100;
+    padding: 8px 14px;
+    border-radius: 7px;
+    background: var(--primary);
+    color: var(--primary-ink);
+    font-size: 0.81rem;
+    font-weight: 600;
+    text-decoration: none;
+    box-shadow: 0 6px 16px rgba(15, 23, 42, 0.25);
+}
 .small { font-size: 0.78rem; }
 .strong { font-weight: 600; }
 .muted { color: var(--muted); }
@@ -1032,7 +1057,8 @@ html, body {
     background: var(--primary-tint);
     color: var(--primary-accent);
     border-radius: 6px;
-    padding: 4px 9px;
+    min-height: 28px;
+    padding: 5px 10px;
     font-family: var(--font-mono);
     font-size: 0.71rem;
     font-weight: 500;
